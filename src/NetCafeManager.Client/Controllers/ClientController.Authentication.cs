@@ -32,11 +32,18 @@ internal sealed partial class ClientController
     internal async Task LoginAsync()
     {
         EnsureMachineVerified();
+        if (_isClosing) return;
+        if (_authenticated)
+            throw new InvalidOperationException("Hãy đăng xuất phiên hiện tại trước khi đăng nhập lại.");
+        if (_remoteLocked)
+            throw new InvalidOperationException("Máy đang bị khóa. Hãy liên hệ quản trị viên.");
         if (!Require(_loginPage.UsernameInput, "Vui lòng nhập tên đăng nhập.")) return;
         if (!Require(_loginPage.PasswordInput, "Vui lòng nhập mật khẩu.")) return;
 
         string username = _loginPage.UsernameInput.Text.Trim();
         string password = _loginPage.PasswordInput.Text;
+        IServerGateway source = _client!;
+        bool serverAccepted = false;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -44,7 +51,10 @@ internal sealed partial class ClientController
                 NetworkMessageTypes.AuthLogin,
                 new LoginRequest(username, password),
                 timeout.Token);
-            if (!result.IsSuccess || result.User is null)
+            serverAccepted = result.IsSuccess;
+            if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing)
+                throw new InvalidOperationException("Kết nối đã thay đổi. Hãy xác thực máy và đăng nhập lại.");
+            if (!result.IsSuccess)
             {
                 SetStatus(result.Message, error: true);
                 MessageBox.Show(_view, result.Message, "Đăng nhập thất bại",
@@ -52,19 +62,27 @@ internal sealed partial class ClientController
                 return;
             }
 
-            bool modeMatchesRole =
-                SelectedMode() == WorkstationMode.Client &&
-                result.User.Role == UserRole.Client ||
-                SelectedMode() == WorkstationMode.Administration &&
-                result.User.Role == UserRole.Administrator;
-            if (!modeMatchesRole)
+            if (result.User is null)
+                throw new InvalidDataException("Server không trả thông tin người dùng hợp lệ.");
+
+            string targetPage = result.User.Role switch
+            {
+                UserRole.Client => "client-dashboard",
+                UserRole.Administrator => "admin-dashboard",
+                _ => throw new InvalidOperationException("Vai trò tài khoản do Server trả về không được hỗ trợ.")
+            };
+            WorkstationMode requiredMode = result.User.Role == UserRole.Client
+                ? WorkstationMode.Client
+                : WorkstationMode.Administration;
+            if (SelectedMode() != requiredMode)
             {
                 await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
-                string requiredMode = result.User.Role == UserRole.Administrator
+                serverAccepted = false;
+                string modeName = requiredMode == WorkstationMode.Administration
                     ? "Máy quản trị"
                     : "Máy khách";
                 throw new InvalidOperationException(
-                    $"Tài khoản này phải đăng nhập trên thiết bị được cấu hình là {requiredMode}.");
+                    $"Tài khoản này phải đăng nhập trên thiết bị được cấu hình là {modeName}.");
             }
 
             // Phien su dung phai mo tren dung TCP connection vua dang nhap.
@@ -73,6 +91,8 @@ internal sealed partial class ClientController
                 SessionResult<UsageSessionSummary> started =
                     await SendResultAsync<SessionResult<UsageSessionSummary>>(
                         NetworkMessageTypes.SessionStart, new { }, timeout.Token);
+                if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing)
+                    throw new InvalidOperationException("Kết nối đã thay đổi trong lúc khởi tạo phiên.");
                 if (!started.IsSuccess || started.Value is null)
                     throw new InvalidOperationException(started.Message);
                 _activeSession = started.Value;
@@ -91,12 +111,24 @@ internal sealed partial class ClientController
                     $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
                 await _adminPage.Dashboard.InitializeAsync(timeout.Token);
             }
+            if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing || _remoteLocked)
+                throw new InvalidOperationException("Trạng thái thiết bị đã thay đổi. Hãy xác thực và đăng nhập lại.");
             _authenticated = true;
-            ShowPage(result.User.Role == UserRole.Client
-                ? "client-dashboard"
-                : "admin-dashboard");
+            ShowPage(targetPage);
             UpdateButtonStates();
             SetStatus($"Đăng nhập thành công: {username}.", success: true);
+        }
+        catch
+        {
+            // Server có thể đã tạo token/phiên dù Client chưa mở được Dashboard.
+            // Đóng đúng kết nối của lần đăng nhập này để Server dọn phiên khi ngắt kết nối.
+            // Không đóng kết nối mới được tạo bởi reconnect.
+            if (serverAccepted && ReferenceEquals(_client, source))
+            {
+                if (await ResetConnectionAsync(source) && !_isClosing)
+                    ShowPage("machine");
+            }
+            throw;
         }
         finally
         {
@@ -196,7 +228,7 @@ internal sealed partial class ClientController
                 _recoveryStage = RecoveryStage.None;
                 _otpPage.OtpInput.Clear();
                 await ResetConnectionAsync();
-                ShowPage("login");
+                ShowPage("machine");
                 SetStatus(result.Message + " Hãy xác thực máy trước khi đăng nhập lại.", success: true);
                 MessageBox.Show(_view, result.Message, "NetCafeManager",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
