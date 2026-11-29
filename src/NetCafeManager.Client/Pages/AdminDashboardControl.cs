@@ -25,14 +25,19 @@ internal sealed class AdminDashboardControl : UserControl
     private readonly DataGridView _machines = CreateGrid();
     private readonly DataGridView _audit = CreateGrid();
     private readonly List<HourPackageSummary> _packageItems = [];
-    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f) };
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f), Multiline = true };
     private readonly Dictionary<TabPage, TabWork> _work = new();
     private readonly AsyncLocal<CancellationToken> _operationToken = new();
     private CancellationTokenSource? _session;
     private bool _mutationRunning;
+#if DEBUG
+    private bool _demoInventoryFailureUsed;
+#endif
 
     private sealed class TabWork
     {
+        internal required string Title { get; init; }
+        internal required TabPage Page { get; init; }
         internal required Func<Task> Load { get; init; }
         internal required Label Status { get; init; }
         internal List<Button> Buttons { get; } = new();
@@ -59,6 +64,9 @@ internal sealed class AdminDashboardControl : UserControl
     {
         Clear();
         _session = new CancellationTokenSource();
+#if DEBUG
+        _demoInventoryFailureUsed = false;
+#endif
         _tabs.SelectedIndex = 0;
         RefreshButtons();
         _ = LoadSelectedTabAsync();
@@ -96,6 +104,7 @@ internal sealed class AdminDashboardControl : UserControl
         _tabs.TabPages.Add(BuildMachineTab());
         _tabs.TabPages.Add(BuildAuditTab());
         Controls.Add(_tabs);
+        _tabs.SelectedIndexChanged += async (_, _) => await LoadSelectedTabAsync();
         RefreshButtons();
     }
 
@@ -242,8 +251,9 @@ internal sealed class AdminDashboardControl : UserControl
         };
         // The first action on each existing tab is its refresh/read operation.
         var status = new Label { Dock = DockStyle.Top, AutoSize = true, Text = "Chưa tải dữ liệu", Padding = new Padding(0, 2, 0, 6) };
-        var item = new TabWork { Load = actions[0].Action, Status = status };
+        var item = new TabWork { Title = title, Page = page, Load = actions[0].Action, Status = status };
         _work.Add(page, item);
+        RenderState(item, "Chưa tải dữ liệu");
         for (int i = 0; i < actions.Length; i++)
         {
             var (text, action) = actions[i];
@@ -268,6 +278,14 @@ internal sealed class AdminDashboardControl : UserControl
     private static void RenderState(TabWork item, string message)
     {
         item.Status.Text = message;
+        item.Page.Text = item.Title + (item.State switch
+        {
+            AdminTabLoadState.NotLoaded => " · Chưa tải",
+            AdminTabLoadState.Loading => " · Đang tải",
+            AdminTabLoadState.Loaded => " · Đã tải",
+            AdminTabLoadState.Failed => " · Lỗi",
+            _ => ""
+        });
         item.Status.ForeColor = item.State switch
         {
             AdminTabLoadState.Failed => Theme.Error,
@@ -301,6 +319,15 @@ internal sealed class AdminDashboardControl : UserControl
         RefreshButtons();
         try
         {
+#if DEBUG
+            // Opt-in one-shot local failure for regression tests. No request is sent.
+            if (loading && item.Title == "Kho / sản phẩm" && !_demoInventoryFailureUsed &&
+                Environment.GetEnvironmentVariable("NETCAFE_DEMO_FAIL_ADMIN_TAB") == "inventory")
+            {
+                _demoInventoryFailureUsed = true;
+                throw new InvalidOperationException("Lỗi tải tab mô phỏng (Debug).");
+            }
+#endif
             await action();
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_session, session)) return;
