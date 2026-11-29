@@ -67,7 +67,7 @@ public sealed class MainForm : Form
     private readonly ForgotPasswordControl _forgotPage = new();
 
     private readonly LoginControl _loginPage = new();
-    private readonly TextBox _otp = NewTextBox("Mã OTP gồm 6 chữ số");
+    private readonly RecoveryOtpControl _otpPage = new();
     private readonly TextBox _newPassword = NewTextBox("Mật khẩu mới", isPassword: true);
     private readonly TextBox _confirmPassword = NewTextBox("Xác nhận mật khẩu mới", isPassword: true);
     private readonly Label _clientWelcome = Hint("");
@@ -119,7 +119,6 @@ public sealed class MainForm : Form
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     
-    private Button? _verifyOtpButton;
     private Button? _resetButton;
     private Button? _clientLogoutButton;
     private Button? _adminLogoutButton;
@@ -251,7 +250,6 @@ public sealed class MainForm : Form
             }
         };
 
-        _otp.MaxLength = 6;
         _newPassword.MaxLength = 64;
         _confirmPassword.MaxLength = 64;
         _machinePage.MachineNameInput.MaxLength = 50;
@@ -468,23 +466,16 @@ public sealed class MainForm : Form
 
         RegisterPage("forgot", _forgotPage);
 
-        // Man hinh 3: Xac minh OTP.
-        TableLayoutPanel otpPage = NewPage(
-            "NHẬP MÃ OTP", "Mã xác nhận gồm đúng 6 chữ số.");
-        AddItem(otpPage, Hint("Hãy yêu cầu OTP từ màn hình trước và kiểm tra email đăng ký."));
-        AddField(otpPage, "Mã OTP", _otp);
-        _verifyOtpButton = NewButton("Xác minh OTP", isPrimary: true);
-        _verifyOtpButton.Click += async (_, _) => await ExecuteAsync(VerifyOtpAsync);
-        AddItem(otpPage, _verifyOtpButton);
-        Button previewReset = NewButton("Xem trước giao diện đặt mật khẩu mới");
-        previewReset.Click += (_, _) =>
+        // Recovery OTP
+        _otpPage.VerifyOtpRequested += async (_, _) => await ExecuteAsync(VerifyOtpAsync);
+        _otpPage.PreviewResetRequested += (_, _) =>
         {
             ShowPage("reset");
             SetStatus("Chỉ xem giao diện. Phải xác minh OTP thành công mới được đặt lại mật khẩu.");
         };
-        AddItem(otpPage, previewReset);
-        AddBackButton(otpPage, "forgot");
-        RegisterPage("otp", otpPage);
+        _otpPage.BackRequested += (_, _) => ShowPage("forgot");
+        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.PreviewResetButton, _otpPage.BackButton });
+        RegisterPage("otp", _otpPage);
 
         // Man hinh 4: Dat lai mat khau.
         TableLayoutPanel reset = NewPage(
@@ -551,10 +542,10 @@ public sealed class MainForm : Form
             _confirmPassword.Clear();
         }
         if (_currentPage == "otp" && key != "otp" && key != "reset")
-            _otp.Clear();
+            _otpPage.OtpInput.Clear();
         if (key == "login")
         {
-            _otp.Clear();
+            _otpPage.OtpInput.Clear();
             _recoveryStage = RecoveryStage.None;
         }
 
@@ -571,7 +562,7 @@ public sealed class MainForm : Form
             "client-dashboard" => _clientLogoutButton,
             "admin-dashboard" => _adminLogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
-            "otp" => _verifyOtpButton,
+            "otp" => _otpPage.VerifyOtpButton,
             "reset" => _resetButton,
             _ => null
         };
@@ -584,7 +575,7 @@ public sealed class MainForm : Form
                 "machine" => _machinePage.MachineNameInput,
                 "login" => _loginPage.UsernameInput,
                 "forgot" => _forgotPage.IdentifierInput,
-                "otp" => _otp,
+                "otp" => _otpPage.OtpInput,
                 "reset" => _newPassword,
                 _ => _pageHost
             };
@@ -608,8 +599,8 @@ public sealed class MainForm : Form
 
         if (_forgotPage.RequestOtpButton is not null)
             _forgotPage.RequestOtpButton.Enabled = !_busy && !reconnecting;
-        if (_verifyOtpButton is not null)
-            _verifyOtpButton.Enabled = !_busy && !reconnecting &&
+        if (_otpPage.VerifyOtpButton is not null)
+            _otpPage.VerifyOtpButton.Enabled = !_busy && !reconnecting &&
                                        _recoveryStage == RecoveryStage.OtpRequested;
         if (_resetButton is not null)
             _resetButton.Enabled = !_busy && !reconnecting &&
@@ -661,7 +652,7 @@ public sealed class MainForm : Form
     private void InvalidateRecovery()
     {
         _recoveryStage = RecoveryStage.None;
-        _otp.Clear();
+        _otpPage.OtpInput.Clear();
         _newPassword.Clear();
         _confirmPassword.Clear();
         UpdateButtonStates();
@@ -1709,7 +1700,7 @@ public sealed class MainForm : Form
         if (result?.IsSuccess == true)
         {
             _recoveryStage = RecoveryStage.OtpRequested;
-            _otp.Clear();
+            _otpPage.OtpInput.Clear();
             ShowPage("otp");
             SetStatus(result.Message);
         }
@@ -1726,11 +1717,11 @@ public sealed class MainForm : Form
             SetStatus("Vui lòng yêu cầu OTP từ màn hình Quên mật khẩu trước.", error: true);
             return;
         }
-        if (!Require(_otp, "Vui lòng nhập mã OTP.")) return;
-        string otp = _otp.Text.Trim();
+        if (!Require(_otpPage.OtpInput, "Vui lòng nhập mã OTP.")) return;
+        string otp = _otpPage.OtpInput.Text.Trim();
         if (otp.Length != 6 || !otp.All(c => c >= '0' && c <= '9'))
         {
-            _errors.SetError(_otp, "Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.");
+            _errors.SetError(_otpPage.OtpInput, "Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.");
             SetStatus("Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.", error: true);
             return;
         }
@@ -1786,12 +1777,12 @@ public sealed class MainForm : Form
             PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
                 NetworkMessageTypes.AuthResetPassword,
                 new CompletePasswordResetRequest(
-                    _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), _otp.Text.Trim(), password),
+                    _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), _otpPage.OtpInput.Text.Trim(), password),
                 timeout.Token);
             if (result?.IsSuccess == true)
             {
                 _recoveryStage = RecoveryStage.None;
-                _otp.Clear();
+                _otpPage.OtpInput.Clear();
                 await ResetConnectionAsync();
                 ShowPage("login");
                 SetStatus(result.Message + " Hãy xác thực máy trước khi đăng nhập lại.", success: true);
@@ -1810,4 +1801,3 @@ public sealed class MainForm : Form
         }
     }
 }
-
