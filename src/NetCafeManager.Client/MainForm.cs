@@ -62,26 +62,8 @@ public sealed class MainForm : Form
     };
 
     private DesktopSettings _settings = DesktopSettings.Load();
-    private readonly TextBox _serverHost = NewTextBox("Địa chỉ Server");
-    private readonly TextBox _serverPort = NewTextBox("Cổng Server");
-    private readonly CheckBox _useTls = new()
-    {
-        Text = "Bật TLS (bắt buộc khi chạy qua LAN)",
-        AutoSize = true,
-        Margin = new Padding(0, 3, 0, 10)
-    };
-    private readonly TextBox _serverCertificateSha256 =
-        NewTextBox("SHA-256 chứng thư Server (tùy chọn nếu chứng thư đã được Windows tin cậy)");
-    private readonly ComboBox _deviceMode = new()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList,
-        AccessibleName = "Loại thiết bị",
-        Font = new Font("Segoe UI", 11),
-        Margin = new Padding(0, 5, 0, 13)
-    };
-    private readonly TextBox _machineName = NewTextBox("Tên máy");
-    private readonly TextBox _machineKey = NewTextBox("Khóa máy Base64", isPassword: true);
-    private readonly Label _machineStatus = Hint("Máy chưa được xác thực.");
+    private readonly MachineSetupControl _machinePage = new();
+
     private readonly ComboBox _recoveryRole = new()
     {
         DropDownStyle = ComboBoxStyle.DropDownList,
@@ -129,7 +111,6 @@ public sealed class MainForm : Form
     private readonly ErrorProvider _errors = new();
     private readonly CancellationTokenSource _applicationLifetime = new();
 
-    private Button? _handshakeButton;
     private Button? _reconnectButton;
     private TcpClientAgent? _client;
     private Task? _reconnectTask;
@@ -219,19 +200,19 @@ public sealed class MainForm : Form
         };
         FormClosed += (_, _) => _errors.Dispose();
 
-        _serverHost.Text = _settings.ServerHost;
-        _serverPort.Text = _settings.ServerPort.ToString();
-        _useTls.Checked = _settings.UseTls;
-        _serverCertificateSha256.Text =
+        _machinePage.ServerHostInput.Text = _settings.ServerHost;
+        _machinePage.ServerPortInput.Text = _settings.ServerPort.ToString();
+        _machinePage.UseTlsInput.Checked = _settings.UseTls;
+        _machinePage.ServerCertificateInput.Text =
             _settings.ServerCertificateSha256 ?? string.Empty;
-        _machineName.Text = _settings.MachineName;
-        _machineKey.Text = _settings.TryUnprotectMachineKey() ?? string.Empty;
-        _deviceMode.Items.AddRange([
+        _machinePage.MachineNameInput.Text = _settings.MachineName;
+        _machinePage.MachineKeyInput.Text = _settings.TryUnprotectMachineKey() ?? string.Empty;
+        _machinePage.DeviceModeInput.Items.AddRange([
             WorkstationMode.Client,
             WorkstationMode.Administration
         ]);
-        _deviceMode.SelectedItem = _settings.Mode;
-        _deviceMode.Format += (_, e) =>
+        _machinePage.DeviceModeInput.SelectedItem = _settings.Mode;
+        _machinePage.DeviceModeInput.Format += (_, e) =>
         {
             e.Value = e.ListItem is WorkstationMode.Administration
                 ? "Máy quản trị"
@@ -240,7 +221,7 @@ public sealed class MainForm : Form
         _recoveryRole.Items.AddRange([UserRole.Client, UserRole.Administrator]);
         _recoveryRole.SelectedItem = UserRole.Client;
         _recoveryRole.SelectedIndexChanged += (_, _) => InvalidateRecovery();
-        _machineName.TextChanged += async (_, _) =>
+        _machinePage.MachineNameInput.TextChanged += async (_, _) =>
         {
             UpdateDeviceBadge();
             UpdateButtonStates();
@@ -250,25 +231,25 @@ public sealed class MainForm : Form
                 SetStatus("Tên máy đã đổi. Hãy xác thực máy lại.");
             }
         };
-        _serverHost.TextChanged += async (_, _) =>
+        _machinePage.ServerHostInput.TextChanged += async (_, _) =>
         {
             UpdateButtonStates();
             await InvalidateConnectionSettingsAsync();
         };
-        _serverPort.TextChanged += async (_, _) =>
+        _machinePage.ServerPortInput.TextChanged += async (_, _) =>
         {
             UpdateButtonStates();
             await InvalidateConnectionSettingsAsync();
         };
-        _useTls.CheckedChanged += async (_, _) =>
+        _machinePage.UseTlsInput.CheckedChanged += async (_, _) =>
         {
-            _serverCertificateSha256.Enabled = _useTls.Checked;
+            _machinePage.ServerCertificateInput.Enabled = _machinePage.UseTlsInput.Checked;
             await InvalidateConnectionSettingsAsync();
         };
-        _serverCertificateSha256.TextChanged += async (_, _) =>
+        _machinePage.ServerCertificateInput.TextChanged += async (_, _) =>
             await InvalidateConnectionSettingsAsync();
-        _machineKey.TextChanged += (_, _) => UpdateButtonStates();
-        _deviceMode.SelectedIndexChanged += async (_, _) =>
+        _machinePage.MachineKeyInput.TextChanged += (_, _) => UpdateButtonStates();
+        _machinePage.DeviceModeInput.SelectedIndexChanged += async (_, _) =>
         {
             UpdateDeviceBadge();
             if (_authenticated)
@@ -281,12 +262,12 @@ public sealed class MainForm : Form
         _otp.MaxLength = 6;
         _newPassword.MaxLength = 64;
         _confirmPassword.MaxLength = 64;
-        _machineName.MaxLength = 50;
-        _machineKey.MaxLength = 512;
-        _serverHost.MaxLength = 253;
-        _serverPort.MaxLength = 5;
-        _serverCertificateSha256.MaxLength = 95;
-        _serverCertificateSha256.Enabled = _useTls.Checked;
+        _machinePage.MachineNameInput.MaxLength = 50;
+        _machinePage.MachineKeyInput.MaxLength = 512;
+        _machinePage.ServerHostInput.MaxLength = 253;
+        _machinePage.ServerPortInput.MaxLength = 5;
+        _machinePage.ServerCertificateInput.MaxLength = 95;
+        _machinePage.ServerCertificateInput.Enabled = _machinePage.UseTlsInput.Checked;
 
         // Neu nguoi dung sua tai khoan trong khi dang khoi phuc,
         // phai xac minh OTP lai; khong giu trang thai cu.
@@ -404,25 +385,19 @@ public sealed class MainForm : Form
 
     private void BuildPages()
     {
-        // Thiết lập loại thiết bị chỉ quyết định trải nghiệm cục bộ.
-        // Vai trò và quyền luôn do Server trả về sau khi xác thực tài khoản.
-        TableLayoutPanel machine = NewPage(
-            "THIẾT LẬP THIẾT BỊ", "Cấu hình kết nối và xác thực thiết bị với Server.");
-        AddField(machine, "Loại thiết bị", _deviceMode);
-        AddField(machine, "Địa chỉ Server", _serverHost);
-        AddField(machine, "Cổng Server", _serverPort);
-        AddItem(machine, _useTls);
-        AddField(machine, "Dấu vân tay SHA-256 chứng thư Server", _serverCertificateSha256);
-        AddField(machine, "Tên máy", _machineName);
-        AddField(machine, "Khóa máy Base64", _machineKey);
-        AddItem(machine, Hint(
-            "Khóa máy được mã hóa bằng Windows DPAPI trước khi lưu trên thiết bị này."));
-        _handshakeButton = NewButton("Lưu cấu hình và xác thực thiết bị", isPrimary: true);
-        _handshakeButton.Click += async (_, _) => await ExecuteAsync(HandshakeAsync);
-        AddItem(machine, _handshakeButton);
-        AddItem(machine, _machineStatus);
-        AddBackButton(machine, "login");
-        RegisterPage("machine", machine);
+        _machinePage.HandshakeRequested += async (_, _) =>
+            await ExecuteAsync(HandshakeAsync);
+
+        _machinePage.BackRequested += (_, _) =>
+            ShowPage("login");
+
+        _buttons.AddRange(new[]
+        {
+            _machinePage.HandshakeButton,
+            _machinePage.BackButton
+        });
+
+        RegisterPage("machine", _machinePage);
 
         _loginPage.LoginRequested += async (_, _) =>
             await ExecuteAsync(LoginAsync);
@@ -593,7 +568,7 @@ public sealed class MainForm : Form
 
         AcceptButton = key switch
         {
-            "machine" => _handshakeButton,
+            "machine" => _machinePage.HandshakeButton,
             "login" => _loginPage.LoginButton,
             "client-dashboard" => _clientLogoutButton,
             "admin-dashboard" => _adminLogoutButton,
@@ -608,7 +583,7 @@ public sealed class MainForm : Form
         {
             Control focus = key switch
             {
-                "machine" => _machineName,
+                "machine" => _machinePage.MachineNameInput,
                 "login" => _loginPage.UsernameInput,
                 "forgot" => _identifier,
                 "otp" => _otp,
@@ -649,8 +624,8 @@ public sealed class MainForm : Form
             _loginPage.MachineSetupButton.Enabled = !_busy && !_authenticated &&
                                    _connectionState is not ConnectionState.Reconnecting and
                                    not ConnectionState.Connecting;
-        if (_handshakeButton is not null)
-            _handshakeButton.Enabled = !_busy && !_authenticated &&
+        if (_machinePage.HandshakeButton is not null)
+            _machinePage.HandshakeButton.Enabled = !_busy && !_authenticated &&
                                        _connectionState == ConnectionState.Disconnected;
         if (_loginPage.LoginButton is not null)
             _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
@@ -662,9 +637,9 @@ public sealed class MainForm : Form
             _reconnectButton.Enabled = !_busy &&
                                        _connectionState == ConnectionState.Disconnected &&
                                        !_isClosing &&
-                                       !string.IsNullOrWhiteSpace(_serverHost.Text) &&
-                                       !string.IsNullOrWhiteSpace(_machineName.Text) &&
-                                       !string.IsNullOrWhiteSpace(_machineKey.Text);
+                                       !string.IsNullOrWhiteSpace(_machinePage.ServerHostInput.Text) &&
+                                       !string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text) &&
+                                       !string.IsNullOrWhiteSpace(_machinePage.MachineKeyInput.Text);
     }
 
     private void SetConnectionState(ConnectionState state)
@@ -711,9 +686,9 @@ public sealed class MainForm : Form
         string mode = SelectedMode() == WorkstationMode.Administration
             ? "MÁY QUẢN TRỊ"
             : "MÁY KHÁCH";
-        string machineName = string.IsNullOrWhiteSpace(_machineName.Text)
+        string machineName = string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text)
             ? "CHƯA ĐẶT TÊN"
-            : _machineName.Text.Trim();
+            : _machinePage.MachineNameInput.Text.Trim();
         _deviceBadge.Text = $"{mode}\n{machineName}";
         _deviceBadge.AccessibleName = $"{mode}, {machineName}";
     }
@@ -736,7 +711,7 @@ public sealed class MainForm : Form
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
         {
             SetStatus(
-                $"Mất kết nối tới Server tại {_serverHost.Text.Trim()}:{_serverPort.Text.Trim()}.",
+                $"Mất kết nối tới Server tại {_machinePage.ServerHostInput.Text.Trim()}:{_machinePage.ServerPortInput.Text.Trim()}.",
                 error: true);
             await HandleNetworkFailureAsync();
         }
@@ -775,7 +750,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        string host = _serverHost.Text.Trim();
+        string host = _machinePage.ServerHostInput.Text.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
             throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
@@ -792,8 +767,8 @@ public sealed class MainForm : Form
                 host,
                 ReadServerPort(),
                 cancellationToken,
-                _useTls.Checked,
-                _serverCertificateSha256.Text);
+                _machinePage.UseTlsInput.Checked,
+                _machinePage.ServerCertificateInput.Text);
         }
         catch
         {
@@ -842,7 +817,7 @@ public sealed class MainForm : Form
         var request = new NetworkMessage(
             Guid.NewGuid().ToString("N"),
             type,
-            _machineName.Text.Trim(),
+            _machinePage.MachineNameInput.Text.Trim(),
             null,
             JsonSerializer.SerializeToElement(payload, JsonOptions));
         NetworkMessage response = await client.SendRequestAsync(request, cancellationToken);
@@ -1312,7 +1287,7 @@ public sealed class MainForm : Form
         _clientSession.Text = string.Empty;
         _adminWelcome.Text = string.Empty;
         _adminDashboard.Clear();
-        _machineStatus.Text = "Máy chưa được xác thực.";
+        _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
         if (updateConnectionState)
         {
             SetConnectionState(ConnectionState.Disconnected);
@@ -1338,12 +1313,12 @@ public sealed class MainForm : Form
     private async Task<VerifiedMachine> ConnectAndHandshakeAsync(
         CancellationToken cancellationToken)
     {
-        string host = _serverHost.Text.Trim();
+        string host = _machinePage.ServerHostInput.Text.Trim();
         if (string.IsNullOrWhiteSpace(host))
         {
             throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
         }
-        if (string.IsNullOrWhiteSpace(_machineName.Text))
+        if (string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text))
         {
             throw new InvalidOperationException("Vui lòng nhập tên máy.");
         }
@@ -1351,7 +1326,7 @@ public sealed class MainForm : Form
         byte[] machineKey;
         try
         {
-            machineKey = Convert.FromBase64String(_machineKey.Text.Trim());
+            machineKey = Convert.FromBase64String(_machinePage.MachineKeyInput.Text.Trim());
         }
         catch (FormatException)
         {
@@ -1376,8 +1351,8 @@ public sealed class MainForm : Form
                 host,
                 ReadServerPort(),
                 cancellationToken,
-                _useTls.Checked,
-                _serverCertificateSha256.Text);
+                _machinePage.UseTlsInput.Checked,
+                _machinePage.ServerCertificateInput.Text);
 
             SessionResult<MachineHandshakeChallenge> challenge =
                 await SendResultOnClientAsync<
@@ -1385,7 +1360,7 @@ public sealed class MainForm : Form
                     MachineHandshakeBeginRequest>(
                     client,
                     NetworkMessageTypes.MachineHandshakeBegin,
-                    new MachineHandshakeBeginRequest(_machineName.Text.Trim()),
+                    new MachineHandshakeBeginRequest(_machinePage.MachineNameInput.Text.Trim()),
                     cancellationToken);
             if (!challenge.IsSuccess || challenge.Value is null)
             {
@@ -1410,15 +1385,15 @@ public sealed class MainForm : Form
             _authenticated = false;
             _activeSession = null;
             client.StartHeartbeat(completed.Value.MachineName);
-            _machineStatus.Text = $"Đã xác thực: {completed.Value.MachineName}";
+            _machinePage.MachineStatusLabel.Text = $"Đã xác thực: {completed.Value.MachineName}";
             _settings = DesktopSettings.Create(
-                _serverHost.Text,
+                _machinePage.ServerHostInput.Text,
                 ReadServerPort(),
                 SelectedMode(),
                 completed.Value.MachineName,
-                _machineKey.Text,
-                _useTls.Checked,
-                _serverCertificateSha256.Text);
+                _machinePage.MachineKeyInput.Text,
+                _machinePage.UseTlsInput.Checked,
+                _machinePage.ServerCertificateInput.Text);
             _settings.Save();
             UpdateDeviceBadge();
             return completed.Value;
@@ -1446,13 +1421,13 @@ public sealed class MainForm : Form
         _recoveryRole.SelectedItem is UserRole role ? role : UserRole.Client;
 
     private WorkstationMode SelectedMode() =>
-        _deviceMode.SelectedItem is WorkstationMode mode
+        _machinePage.DeviceModeInput.SelectedItem is WorkstationMode mode
             ? mode
             : WorkstationMode.Client;
 
     private int ReadServerPort()
     {
-        if (!int.TryParse(_serverPort.Text.Trim(), out int port) ||
+        if (!int.TryParse(_machinePage.ServerPortInput.Text.Trim(), out int port) ||
             port is < 1 or > 65535)
         {
             throw new InvalidOperationException(
@@ -1464,10 +1439,10 @@ public sealed class MainForm : Form
 
     private async Task HandshakeAsync()
     {
-        if (!Require(_serverHost, "Vui lòng nhập địa chỉ Server.")) return;
+        if (!Require(_machinePage.ServerHostInput, "Vui lòng nhập địa chỉ Server.")) return;
         _ = ReadServerPort();
-        if (!Require(_machineName, "Vui lòng nhập tên máy.")) return;
-        if (!Require(_machineKey, "Vui lòng nhập khóa máy Base64.")) return;
+        if (!Require(_machinePage.MachineNameInput, "Vui lòng nhập tên máy.")) return;
+        if (!Require(_machinePage.MachineKeyInput, "Vui lòng nhập khóa máy Base64.")) return;
 
         await ResetConnectionAsync();
         SetConnectionState(ConnectionState.Connecting);
