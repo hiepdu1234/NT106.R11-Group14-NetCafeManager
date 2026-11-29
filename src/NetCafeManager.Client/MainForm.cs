@@ -12,21 +12,12 @@ using NetCafeManager.Shared.Inventory;
 using NetCafeManager.Shared.Sessions;
 using static NetCafeManager.Client.PageUi;
 using NetCafeManager.Client.Pages;
+using NetCafeManager.Client.Controllers;
+
 namespace NetCafeManager.Client;
 
-/// <summary>
-/// Giao diện desktop dùng chung cho máy khách và máy quản trị.
-/// Server xác thực tài khoản và trả vai trò; ứng dụng chỉ định tuyến
-/// đến giao diện tương ứng, không cho người dùng tự chọn quyền.
-/// </summary>
 public sealed class MainForm : Form
 {
-    
-    private enum RecoveryStage { None, OtpRequested, OtpVerified }
-
-    private static readonly JsonSerializerOptions JsonOptions =
-        new(JsonSerializerDefaults.Web);
-
     private readonly Dictionary<string, Control> _pages = new(StringComparer.Ordinal);
     private readonly List<Button> _buttons = new();
     private readonly Panel _pageHost = new()
@@ -61,73 +52,28 @@ public sealed class MainForm : Form
         AccessibleName = "Thông tin thiết bị"
     };
 
-    private DesktopSettings _settings = DesktopSettings.Load();
     private readonly MachineSetupControl _machinePage = new();
-
     private readonly ForgotPasswordControl _forgotPage = new();
-
     private readonly LoginControl _loginPage = new();
-    private readonly TextBox _otp = NewTextBox("Mã OTP gồm 6 chữ số");
-    private readonly TextBox _newPassword = NewTextBox("Mật khẩu mới", isPassword: true);
-    private readonly TextBox _confirmPassword = NewTextBox("Xác nhận mật khẩu mới", isPassword: true);
-    private readonly Label _clientWelcome = Hint("");
-    private readonly Label _clientSession = Hint("");
-    private readonly Label _adminWelcome = Hint("");
-    private readonly AdminDashboardControl _adminDashboard;
-    private readonly DataGridView _productGrid = new()
-    {
-        Dock = DockStyle.Top,
-        Height = 220,
-        ReadOnly = true,
-        AllowUserToAddRows = false,
-        AllowUserToDeleteRows = false,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        MultiSelect = false,
-        RowHeadersVisible = false
-    };
-    private readonly NumericUpDown _purchaseQuantity = new()
-    {
-        Minimum = 1,
-        Maximum = 1000,
-        Value = 1,
-        Width = 110,
-        Font = new Font("Segoe UI", 11),
-        ThousandsSeparator = true
-    };
-    private Button? _purchaseButton;
-    private Button? _refreshProductsButton;
-    private Guid _pendingPurchaseCommandId;
-    private int _pendingPurchaseProductId;
-    private int _pendingPurchaseQuantity;
-
+    private readonly RecoveryOtpControl _otpPage = new();
+    private readonly ResetPasswordControl _resetPage = new();
+    private readonly ClientDashboardControl _clientPage = new();
+    private readonly AdminPageControl _adminPage;
     private readonly ErrorProvider _errors = new();
-    private readonly CancellationTokenSource _applicationLifetime = new();
-
     private Button? _reconnectButton;
-    private TcpClientAgent? _client;
-    private Task? _reconnectTask;
-    private int _reconnectInProgress;
-    private int _reconnectRequested;
-    private bool _isClosing;
-    private bool _allowClose;
-    private ConnectionState _connectionState = ConnectionState.Disconnected;
-    private UsageSessionSummary? _activeSession;
-    private bool _machineVerified;
-    private bool _authenticated;
-    private bool _balanceWarningShown;
-    private bool _remoteLocked;
-    private readonly HashSet<Guid> _remoteCommandsInProgress = [];
-    
-    private Button? _verifyOtpButton;
-    private Button? _resetButton;
-    private Button? _clientLogoutButton;
-    private Button? _adminLogoutButton;
-    
-    private CheckBox? _showNewPasswords;
-    private bool _busy;
-    private RecoveryStage _recoveryStage;
     private string _currentPage = "";
+    private readonly ClientController _controller;
+
+    internal MachineSetupControl MachinePage => _machinePage;
+    internal ForgotPasswordControl ForgotPage => _forgotPage;
+    internal LoginControl LoginPage => _loginPage;
+    internal RecoveryOtpControl OtpPage => _otpPage;
+    internal ResetPasswordControl ResetPage => _resetPage;
+    internal ClientDashboardControl ClientPage => _clientPage;
+    internal AdminPageControl AdminPage => _adminPage;
+    internal IReadOnlyList<Button> Buttons => _buttons;
+    internal Button? ReconnectButton => _reconnectButton;
+    internal ErrorProvider Errors => _errors;
 
     public MainForm()
     {
@@ -140,138 +86,20 @@ public sealed class MainForm : Form
         BackColor = Theme.Background;
 
         _errors.ContainerControl = this;
-        _adminDashboard = new AdminDashboardControl(
-            SendAdminAsync,
-            (message, error) => SetStatus(
-                message,
-                error: error,
-                success: !error));
         _errors.BlinkStyle = ErrorBlinkStyle.NeverBlink;
-        FormClosing += async (_, e) =>
-        {
-            if (_allowClose)
-            {
-                return;
-            }
-
-            e.Cancel = true;
-            if (_isClosing)
-            {
-                return;
-            }
-
-            _isClosing = true;
-            _applicationLifetime.Cancel();
-            if (_reconnectButton is not null)
-            {
-                _reconnectButton.Enabled = false;
-            }
-
-            try
-            {
-                if (_reconnectTask is not null)
-                {
-                    try
-                    {
-                        await _reconnectTask;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Đóng ứng dụng đã hủy chu kỳ reconnect.
-                    }
-                }
-
-                await ResetConnectionAsync();
-            }
-            finally
-            {
-                _applicationLifetime.Dispose();
-                _allowClose = true;
-                Close();
-            }
-        };
+        _controller = new ClientController(this);
+        _adminPage = new AdminPageControl(new AdminDashboardControl(
+            _controller.SendAdminAsync,
+            (message, error) => SetStatus(message, error: error, success: !error)));
+        FormClosing += _controller.OnFormClosing;
         FormClosed += (_, _) => _errors.Dispose();
-
-        _machinePage.ServerHostInput.Text = _settings.ServerHost;
-        _machinePage.ServerPortInput.Text = _settings.ServerPort.ToString();
-        _machinePage.UseTlsInput.Checked = _settings.UseTls;
-        _machinePage.ServerCertificateInput.Text =
-            _settings.ServerCertificateSha256 ?? string.Empty;
-        _machinePage.MachineNameInput.Text = _settings.MachineName;
-        _machinePage.MachineKeyInput.Text = _settings.TryUnprotectMachineKey() ?? string.Empty;
-        _machinePage.DeviceModeInput.Items.AddRange([
-            WorkstationMode.Client,
-            WorkstationMode.Administration
-        ]);
-        _machinePage.DeviceModeInput.SelectedItem = _settings.Mode;
-        _machinePage.DeviceModeInput.Format += (_, e) =>
-        {
-            e.Value = e.ListItem is WorkstationMode.Administration
-                ? "Máy quản trị"
-                : "Máy khách";
-        };
-        _forgotPage.RecoveryRoleInput.Items.AddRange([UserRole.Client, UserRole.Administrator]);
-        _forgotPage.RecoveryRoleInput.SelectedItem = UserRole.Client;
-        _forgotPage.RecoveryRoleInput.SelectedIndexChanged += (_, _) => InvalidateRecovery();
-        _machinePage.MachineNameInput.TextChanged += async (_, _) =>
-        {
-            UpdateDeviceBadge();
-            UpdateButtonStates();
-            if (_machineVerified || _authenticated)
-            {
-                await ResetConnectionAsync();
-                SetStatus("Tên máy đã đổi. Hãy xác thực máy lại.");
-            }
-        };
-        _machinePage.ServerHostInput.TextChanged += async (_, _) =>
-        {
-            UpdateButtonStates();
-            await InvalidateConnectionSettingsAsync();
-        };
-        _machinePage.ServerPortInput.TextChanged += async (_, _) =>
-        {
-            UpdateButtonStates();
-            await InvalidateConnectionSettingsAsync();
-        };
-        _machinePage.UseTlsInput.CheckedChanged += async (_, _) =>
-        {
-            _machinePage.ServerCertificateInput.Enabled = _machinePage.UseTlsInput.Checked;
-            await InvalidateConnectionSettingsAsync();
-        };
-        _machinePage.ServerCertificateInput.TextChanged += async (_, _) =>
-            await InvalidateConnectionSettingsAsync();
-        _machinePage.MachineKeyInput.TextChanged += (_, _) => UpdateButtonStates();
-        _machinePage.DeviceModeInput.SelectedIndexChanged += async (_, _) =>
-        {
-            UpdateDeviceBadge();
-            if (_authenticated)
-            {
-                await ResetConnectionAsync();
-                ShowPage("login");
-            }
-        };
-
-        _otp.MaxLength = 6;
-        _newPassword.MaxLength = 64;
-        _confirmPassword.MaxLength = 64;
-        _machinePage.MachineNameInput.MaxLength = 50;
-        _machinePage.MachineKeyInput.MaxLength = 512;
-        _machinePage.ServerHostInput.MaxLength = 253;
-        _machinePage.ServerPortInput.MaxLength = 5;
-        _machinePage.ServerCertificateInput.MaxLength = 95;
-        _machinePage.ServerCertificateInput.Enabled = _machinePage.UseTlsInput.Checked;
-
-        // Neu nguoi dung sua tai khoan trong khi dang khoi phuc,
-        // phai xac minh OTP lai; khong giu trang thai cu.
-        _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
-
+        _controller.Initialize();
         BuildLayout();
         BuildPages();
         UpdateDeviceBadge();
         ShowPage("login");
         Shown += (_, _) => _loginPage.UsernameInput.Focus();
     }
-
 
     private void BuildLayout()
     {
@@ -368,7 +196,7 @@ public sealed class MainForm : Form
         _reconnectButton.Height = 36;
         _reconnectButton.Margin = new Padding(5, 2, 0, 2);
         _reconnectButton.Click += async (_, _) =>
-            await StartReconnectAsync(failedClient: null, automatic: false);
+            await _controller.StartReconnectAsync(failedClient: null, automatic: false);
         footer.Controls.Add(_connectionStatus, 0, 0);
         footer.Controls.Add(_status, 1, 0);
         footer.Controls.Add(_reconnectButton, 2, 0);
@@ -378,7 +206,7 @@ public sealed class MainForm : Form
     private void BuildPages()
     {
         _machinePage.HandshakeRequested += async (_, _) =>
-            await ExecuteAsync(HandshakeAsync);
+            await _controller.ExecuteAsync(_controller.HandshakeAsync);
 
         _machinePage.BackRequested += (_, _) =>
             ShowPage("login");
@@ -392,7 +220,7 @@ public sealed class MainForm : Form
         RegisterPage("machine", _machinePage);
 
         _loginPage.LoginRequested += async (_, _) =>
-            await ExecuteAsync(LoginAsync);
+            await _controller.ExecuteAsync(_controller.LoginAsync);
 
         _loginPage.MachineSetupRequested += (_, _) =>
             ShowPage("machine");
@@ -409,44 +237,20 @@ public sealed class MainForm : Form
 
         RegisterPage("login", _loginPage);
 
-        TableLayoutPanel clientDashboard = NewPage(
-            "GIAO DIỆN KHÁCH HÀNG", "Phiên sử dụng được tính và lưu trên Server.");
-        AddItem(clientDashboard, _clientWelcome);
-        AddItem(clientDashboard, _clientSession);
-        AddItem(clientDashboard, Hint("CHỌN SẢN PHẨM VÀ MUA BẰNG SỐ DƯ"));
-        _productGrid.Columns.Add("Id", "Mã");
-        _productGrid.Columns.Add("Name", "Sản phẩm");
-        _productGrid.Columns.Add("UnitPrice", "Đơn giá");
-        _productGrid.Columns.Add("StockQuantity", "Tồn kho");
-        AddItem(clientDashboard, _productGrid);
-        var purchaseRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 8, 0, 8) };
-        purchaseRow.Controls.Add(new Label { Text = "Số lượng:", AutoSize = true, Padding = new Padding(0, 8, 8, 0) });
-        purchaseRow.Controls.Add(_purchaseQuantity);
-        _purchaseButton = NewButton("Mua bằng số dư", isPrimary: true);
-        _purchaseButton.Click += async (_, _) => await ExecuteAsync(PurchaseProductAsync);
-        purchaseRow.Controls.Add(_purchaseButton);
-        _refreshProductsButton = NewButton("Làm mới sản phẩm");
-        _refreshProductsButton.Click += async (_, _) => await ExecuteAsync(() => LoadProductsAsync());
-        purchaseRow.Controls.Add(_refreshProductsButton);
-        AddItem(clientDashboard, purchaseRow);
-        _clientLogoutButton = NewButton("Kết thúc phiên và đăng xuất", isPrimary: true);
-        _clientLogoutButton.Click += async (_, _) => await ExecuteAsync(EndSessionAsync);
-        AddItem(clientDashboard, _clientLogoutButton);
-        RegisterPage("client-dashboard", clientDashboard);
+        _clientPage.PurchaseRequested += async (_, _) => await _controller.ExecuteAsync(_controller.PurchaseProductAsync);
+        _clientPage.RefreshProductsRequested += async (_, _) => await _controller.ExecuteAsync(() => _controller.LoadProductsAsync());
+        _clientPage.LogoutRequested += async (_, _) => await _controller.ExecuteAsync(_controller.EndSessionAsync);
+        _buttons.AddRange(new[] { _clientPage.PurchaseButton, _clientPage.RefreshProductsButton, _clientPage.LogoutButton });
+        RegisterPage("client-dashboard", _clientPage);
 
-        TableLayoutPanel adminDashboard = NewPage(
-            "QUẢN TRỊ MÁY CHỦ", "Mọi thao tác quản trị vẫn được Server kiểm tra quyền.");
-        AddItem(adminDashboard, _adminWelcome);
-        AddItem(adminDashboard, _adminDashboard);
-        _adminLogoutButton = NewButton("Đăng xuất", isPrimary: true);
-        _adminLogoutButton.Click += async (_, _) => await ExecuteAsync(EndSessionAsync);
-        AddItem(adminDashboard, _adminLogoutButton);
-        RegisterPage("admin-dashboard", adminDashboard);
+        _adminPage.LogoutRequested += async (_, _) => await _controller.ExecuteAsync(_controller.EndSessionAsync);
+        _buttons.Add(_adminPage.LogoutButton);
+        RegisterPage("admin-dashboard", _adminPage);
 
         // Forgot Password - Giai đoạn 2.5
 
         _forgotPage.RequestOtpRequested += async (_, _) =>
-            await ExecuteAsync(RequestOtpAsync);
+            await _controller.ExecuteAsync(_controller.RequestOtpAsync);
 
         _forgotPage.PreviewOtpRequested += (_, _) =>
         {
@@ -468,54 +272,23 @@ public sealed class MainForm : Form
 
         RegisterPage("forgot", _forgotPage);
 
-        // Man hinh 3: Xac minh OTP.
-        TableLayoutPanel otpPage = NewPage(
-            "NHẬP MÃ OTP", "Mã xác nhận gồm đúng 6 chữ số.");
-        AddItem(otpPage, Hint("Hãy yêu cầu OTP từ màn hình trước và kiểm tra email đăng ký."));
-        AddField(otpPage, "Mã OTP", _otp);
-        _verifyOtpButton = NewButton("Xác minh OTP", isPrimary: true);
-        _verifyOtpButton.Click += async (_, _) => await ExecuteAsync(VerifyOtpAsync);
-        AddItem(otpPage, _verifyOtpButton);
-        Button previewReset = NewButton("Xem trước giao diện đặt mật khẩu mới");
-        previewReset.Click += (_, _) =>
+        // Recovery OTP
+        _otpPage.VerifyOtpRequested += async (_, _) => await _controller.ExecuteAsync(_controller.VerifyOtpAsync);
+        _otpPage.PreviewResetRequested += (_, _) =>
         {
             ShowPage("reset");
             SetStatus("Chỉ xem giao diện. Phải xác minh OTP thành công mới được đặt lại mật khẩu.");
         };
-        AddItem(otpPage, previewReset);
-        AddBackButton(otpPage, "forgot");
-        RegisterPage("otp", otpPage);
+        _otpPage.BackRequested += (_, _) => ShowPage("forgot");
+        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.PreviewResetButton, _otpPage.BackButton });
+        RegisterPage("otp", _otpPage);
 
-        // Man hinh 4: Dat lai mat khau.
-        TableLayoutPanel reset = NewPage(
-            "ĐẶT MẬT KHẨU MỚI", "Mật khẩu mới phải có từ 8 đến 64 ký tự.");
-        AddItem(reset, Hint("Chỉ được gửi yêu cầu sau khi Server xác minh OTP."));
-        AddField(reset, "Mật khẩu mới", _newPassword);
-        AddField(reset, "Nhập lại mật khẩu mới", _confirmPassword);
-        _showNewPasswords = NewCheckBox("Hiện mật khẩu");
-        _showNewPasswords.CheckedChanged += (_, _) =>
-        {
-            bool hide = !_showNewPasswords.Checked;
-            _newPassword.UseSystemPasswordChar = hide;
-            _confirmPassword.UseSystemPasswordChar = hide;
-        };
-        AddItem(reset, _showNewPasswords);
-        _resetButton = NewButton("Đặt lại mật khẩu", isPrimary: true);
-        _resetButton.Click += async (_, _) => await ExecuteAsync(ResetPasswordAsync);
-        AddItem(reset, _resetButton);
-        AddBackButton(reset, "otp");
-        RegisterPage("reset", reset);
+        // Reset Password
+        _resetPage.ResetRequested += async (_, _) => await _controller.ExecuteAsync(_controller.ResetPasswordAsync);
+        _resetPage.BackRequested += (_, _) => ShowPage("otp");
+        _buttons.AddRange(new[] { _resetPage.ResetButton, _resetPage.BackButton });
+        RegisterPage("reset", _resetPage);
     }
-
-
-
-
-
-
-
-
-
-
 
     private Button NewButton(
     string text, bool isPrimary = false)
@@ -527,35 +300,28 @@ public sealed class MainForm : Form
         return button;
     }
 
-    private void AddBackButton(TableLayoutPanel page, string destination)
-    {
-        Button back = NewButton("Quay lại");
-        back.Click += (_, _) => ShowPage(destination);
-        AddItem(page, back);
-    }
-
     private void RegisterPage(string key, Control page)
     {
         _pages.Add(key, page);
         _pageHost.Controls.Add(page);
     }
 
-    private void ShowPage(string key)
+    internal void ShowPage(string key)
     {
         // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
             _loginPage.PasswordInput.Clear();
         if (_currentPage == "reset" && key != "reset")
         {
-            _newPassword.Clear();
-            _confirmPassword.Clear();
+            _resetPage.NewPasswordInput.Clear();
+            _resetPage.ConfirmPasswordInput.Clear();
         }
         if (_currentPage == "otp" && key != "otp" && key != "reset")
-            _otp.Clear();
+            _otpPage.OtpInput.Clear();
         if (key == "login")
         {
-            _otp.Clear();
-            _recoveryStage = RecoveryStage.None;
+            _otpPage.OtpInput.Clear();
+            _controller.ResetRecoveryStage();
         }
 
         _currentPage = key;
@@ -568,14 +334,14 @@ public sealed class MainForm : Form
         {
             "machine" => _machinePage.HandshakeButton,
             "login" => _loginPage.LoginButton,
-            "client-dashboard" => _clientLogoutButton,
-            "admin-dashboard" => _adminLogoutButton,
+            "client-dashboard" => _clientPage.LogoutButton,
+            "admin-dashboard" => _adminPage.LogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
-            "otp" => _verifyOtpButton,
-            "reset" => _resetButton,
+            "otp" => _otpPage.VerifyOtpButton,
+            "reset" => _resetPage.ResetButton,
             _ => null
         };
-        UpdateButtonStates();
+        _controller.UpdateButtonStates();
         SetStatus("Sẵn sàng. Chưa gửi yêu cầu tới Server.");
         if (IsHandleCreated)
         {
@@ -584,104 +350,17 @@ public sealed class MainForm : Form
                 "machine" => _machinePage.MachineNameInput,
                 "login" => _loginPage.UsernameInput,
                 "forgot" => _forgotPage.IdentifierInput,
-                "otp" => _otp,
-                "reset" => _newPassword,
+                "otp" => _otpPage.OtpInput,
+                "reset" => _resetPage.NewPasswordInput,
                 _ => _pageHost
             };
             focus.Focus();
         }
     }
 
-    private void UpdateButtonStates()
+    internal void UpdateDeviceBadge()
     {
-        foreach (Button button in _buttons)
-        {
-            button.Enabled = !_busy;
-        }
-
-        bool connected = _connectionState == ConnectionState.Connected &&
-                         _client is not null &&
-                         _machineVerified;
-        bool reconnecting = _connectionState is ConnectionState.Reconnecting or
-            ConnectionState.Connecting;
-        bool canUseSession = connected && _authenticated && _activeSession is not null;
-
-        if (_forgotPage.RequestOtpButton is not null)
-            _forgotPage.RequestOtpButton.Enabled = !_busy && !reconnecting;
-        if (_verifyOtpButton is not null)
-            _verifyOtpButton.Enabled = !_busy && !reconnecting &&
-                                       _recoveryStage == RecoveryStage.OtpRequested;
-        if (_resetButton is not null)
-            _resetButton.Enabled = !_busy && !reconnecting &&
-                                   _recoveryStage == RecoveryStage.OtpVerified;
-        if (_clientLogoutButton is not null)
-            _clientLogoutButton.Enabled = !_busy && connected && _authenticated;
-        if (_adminLogoutButton is not null)
-            _adminLogoutButton.Enabled = !_busy && connected && _authenticated;
-        if (_loginPage.MachineSetupButton is not null)
-            _loginPage.MachineSetupButton.Enabled = !_busy && !_authenticated &&
-                                   _connectionState is not ConnectionState.Reconnecting and
-                                   not ConnectionState.Connecting;
-        if (_machinePage.HandshakeButton is not null)
-            _machinePage.HandshakeButton.Enabled = !_busy && !_authenticated &&
-                                       _connectionState == ConnectionState.Disconnected;
-        if (_loginPage.LoginButton is not null)
-            _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
-        if (_purchaseButton is not null)
-            _purchaseButton.Enabled = !_busy && canUseSession;
-        if (_refreshProductsButton is not null)
-            _refreshProductsButton.Enabled = !_busy && canUseSession;
-        if (_reconnectButton is not null)
-            _reconnectButton.Enabled = !_busy &&
-                                       _connectionState == ConnectionState.Disconnected &&
-                                       !_isClosing &&
-                                       !string.IsNullOrWhiteSpace(_machinePage.ServerHostInput.Text) &&
-                                       !string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text) &&
-                                       !string.IsNullOrWhiteSpace(_machinePage.MachineKeyInput.Text);
-    }
-
-    private void SetConnectionState(ConnectionState state)
-    {
-        if (IsDisposed || Disposing)
-        {
-            return;
-        }
-
-        _connectionState = state;
-        (_connectionStatus.Text, _connectionStatus.ForeColor) = state switch
-        {
-            ConnectionState.Connected => ("Đã kết nối", Theme.Success),
-            ConnectionState.Connecting => ("Đang kết nối", Theme.Cyan),
-            ConnectionState.Reconnecting => ("Đang kết nối lại", Color.DarkOrange),
-            _ => ("Mất kết nối", Theme.Error)
-        };
-        UpdateButtonStates();
-    }
-
-    private void InvalidateRecovery()
-    {
-        _recoveryStage = RecoveryStage.None;
-        _otp.Clear();
-        _newPassword.Clear();
-        _confirmPassword.Clear();
-        UpdateButtonStates();
-    }
-
-    private async Task InvalidateConnectionSettingsAsync()
-    {
-        if (!_machineVerified && !_authenticated)
-        {
-            return;
-        }
-
-        await ResetConnectionAsync();
-        ShowPage("login");
-        SetStatus("Cấu hình Server đã thay đổi. Hãy xác thực thiết bị lại.");
-    }
-
-    private void UpdateDeviceBadge()
-    {
-        string mode = SelectedMode() == WorkstationMode.Administration
+        string mode = _machinePage.DeviceModeInput.SelectedItem is WorkstationMode.Administration
             ? "MÁY QUẢN TRỊ"
             : "MÁY KHÁCH";
         string machineName = string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text)
@@ -691,827 +370,7 @@ public sealed class MainForm : Form
         _deviceBadge.AccessibleName = $"{mode}, {machineName}";
     }
 
-    private async Task ExecuteAsync(Func<Task> action)
-    {
-        if (_busy) return;
-        _busy = true;
-        UpdateButtonStates();
-        _errors.Clear();
-        try
-        {
-            await action();
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus("Yêu cầu tới Server bị timeout. Đang kiểm tra và khôi phục kết nối.", error: true);
-            await HandleNetworkFailureAsync();
-        }
-        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
-        {
-            SetStatus(
-                $"Mất kết nối tới Server tại {_machinePage.ServerHostInput.Text.Trim()}:{_machinePage.ServerPortInput.Text.Trim()}.",
-                error: true);
-            await HandleNetworkFailureAsync();
-        }
-        catch (Exception ex) when (ex is JsonException or InvalidDataException)
-        {
-            SetStatus("Phản hồi từ Server không đúng định dạng giao thức.", error: true);
-            await HandleNetworkFailureAsync();
-        }
-        catch (InvalidOperationException ex)
-        {
-            // Chi hien thi thong bao nghiep vu; khong in mat khau/token/OTP.
-            SetStatus(ex.Message, error: true);
-        }
-        catch (FormatException)
-        {
-            SetStatus("Khóa máy Base64 không đúng định dạng.", error: true);
-        }
-        catch (Exception)
-        {
-            // Khong hien thi stack trace, mat khau, OTP hoac du lieu goi tin.
-            SetStatus("Có lỗi khi xử lý yêu cầu. Vui lòng kiểm tra Server.", error: true);
-        }
-        finally
-        {
-            _busy = false;
-            UpdateButtonStates();
-        }
-    }
-
-    // TCP được duy trì lâu dài. Chỉ các yêu cầu khôi phục mật khẩu mới được phép
-    // mở kết nối chưa xác thực máy; đăng nhập/giao dịch luôn cần handshake hợp lệ.
-    private async Task EnsureConnectedAsync(CancellationToken cancellationToken)
-    {
-        if (_client is not null)
-        {
-            return;
-        }
-
-        string host = _machinePage.ServerHostInput.Text.Trim();
-        if (string.IsNullOrWhiteSpace(host))
-        {
-            throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
-        }
-
-        var client = new TcpClientAgent();
-        client.HeartbeatFailed += HandleHeartbeatFailure;
-        client.BalanceStatusChanged += HandleBalanceStatusChanged;
-        client.HeartbeatReceived += HandleHeartbeatReceived;
-        _client = client;
-        try
-        {
-            await client.ConnectAsync(
-                host,
-                ReadServerPort(),
-                cancellationToken,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
-        }
-        catch
-        {
-            if (ReferenceEquals(_client, client))
-            {
-                _client = null;
-            }
-            client.HeartbeatFailed -= HandleHeartbeatFailure;
-            client.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            client.HeartbeatReceived -= HandleHeartbeatReceived;
-            await client.DisposeAsync();
-            throw;
-        }
-    }
-
-    private async Task<NetworkMessage> SendAsync<T>(
-        string type,
-        T payload,
-        CancellationToken cancellationToken)
-    {
-        bool isPasswordRecovery = type is
-            NetworkMessageTypes.AuthForgotPassword or
-            NetworkMessageTypes.AuthVerifyOtp or
-            NetworkMessageTypes.AuthResetPassword;
-
-        if (!isPasswordRecovery &&
-            (_connectionState != ConnectionState.Connected ||
-             !_machineVerified ||
-             _client is null))
-        {
-            throw new InvalidOperationException(
-                "Client chưa xác thực kết nối với Server. Hãy kết nối lại và xác thực máy.");
-        }
-
-        await EnsureConnectedAsync(cancellationToken);
-        SetStatus("Đang gửi yêu cầu tới Server...");
-        return await SendOnClientAsync(_client!, type, payload, cancellationToken);
-    }
-
-    private async Task<NetworkMessage> SendOnClientAsync<T>(
-        TcpClientAgent client,
-        string type,
-        T payload,
-        CancellationToken cancellationToken)
-    {
-        var request = new NetworkMessage(
-            Guid.NewGuid().ToString("N"),
-            type,
-            _machinePage.MachineNameInput.Text.Trim(),
-            null,
-            JsonSerializer.SerializeToElement(payload, JsonOptions));
-        NetworkMessage response = await client.SendRequestAsync(request, cancellationToken);
-        string? error = ReadError(response);
-        if (error is not null)
-        {
-            throw new InvalidOperationException(error);
-        }
-        if (response.Type != NetworkMessageTypes.CommandResult)
-        {
-            throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
-        }
-        return response;
-    }
-
-    private async Task<TResponse> SendResultOnClientAsync<TResponse, TPayload>(
-        TcpClientAgent client,
-        string type,
-        TPayload payload,
-        CancellationToken cancellationToken)
-        where TResponse : class
-    {
-        NetworkMessage response = await SendOnClientAsync(
-            client, type, payload, cancellationToken);
-        return response.Data.Deserialize<TResponse>(JsonOptions)
-               ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
-    }
-
-    private async Task<T> SendResultAsync<T>(
-        string type,
-        object payload,
-        CancellationToken cancellationToken) where T : class
-    {
-        NetworkMessage response = await SendAsync(type, payload, cancellationToken);
-        return response.Data.Deserialize<T>(JsonOptions)
-               ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
-    }
-
-    private void HandleHeartbeatReceived(
-        TcpClientAgent source,
-        MachineHeartbeatAck acknowledgement)
-    {
-        if (_isClosing || !ReferenceEquals(_client, source) || !IsHandleCreated)
-        {
-            return;
-        }
-
-        try
-        {
-            BeginInvoke(new Action(() =>
-                _ = ProcessHeartbeatAcknowledgementAsync(source, acknowledgement)));
-        }
-        catch (InvalidOperationException)
-        {
-            // Form may be closing while the heartbeat callback is queued.
-        }
-    }
-
-    private async Task ProcessHeartbeatAcknowledgementAsync(
-        TcpClientAgent source,
-        MachineHeartbeatAck acknowledgement)
-    {
-        if (_isClosing || !ReferenceEquals(_client, source))
-        {
-            return;
-        }
-
-        if (acknowledgement.ComputerStatus is { } status)
-        {
-            bool wasLocked = _remoteLocked;
-            _remoteLocked = status == ComputerStatuses.Locked;
-            if (wasLocked != _remoteLocked)
-            {
-                UpdateButtonStates();
-                if (!_remoteLocked)
-                {
-                    SetStatus("Máy đã được quản trị viên mở khóa.", success: true);
-                }
-            }
-        }
-
-        if (acknowledgement.PendingCommand is not { } command ||
-            !_remoteCommandsInProgress.Add(command.CommandId))
-        {
-            return;
-        }
-
-        try
-        {
-            await ExecuteRemoteCommandAsync(source, command);
-        }
-        finally
-        {
-            _remoteCommandsInProgress.Remove(command.CommandId);
-        }
-    }
-
-    private async Task ExecuteRemoteCommandAsync(
-        TcpClientAgent source,
-        PendingRemoteCommand command)
-    {
-        bool succeeded = false;
-        string? errorCode = null;
-        try
-        {
-            if (command.CommandType is not RemoteCommandTypes.LockComputer and
-                not RemoteCommandTypes.LogoutComputer)
-            {
-                errorCode = "UNSUPPORTED";
-            }
-            else
-            {
-                using var timeout =
-                    new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                if (_authenticated && _activeSession is not null)
-                {
-                    SessionResult<UsageSessionSummary> ended =
-                        await SendResultOnClientAsync<
-                            SessionResult<UsageSessionSummary>,
-                            EndUsageSessionRequest>(
-                            source,
-                            NetworkMessageTypes.SessionEnd,
-                            new EndUsageSessionRequest(
-                                _activeSession.SessionId,
-                                command.CommandType == RemoteCommandTypes.LockComputer
-                                    ? "KhoaTuXa"
-                                    : "DangXuatTuXa"),
-                            timeout.Token);
-                    if (!ended.IsSuccess)
-                    {
-                        throw new InvalidOperationException(ended.Message);
-                    }
-                    _activeSession = null;
-                }
-
-                if (_authenticated)
-                {
-                    await SendOnClientAsync(
-                        source,
-                        NetworkMessageTypes.AuthLogout,
-                        new { },
-                        timeout.Token);
-                    _authenticated = false;
-                }
-                succeeded = true;
-            }
-        }
-        catch
-        {
-            errorCode = "CLIENTERR";
-        }
-
-        try
-        {
-            using var timeout =
-                new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            SessionResult<RemoteCommandSummary> result =
-                await SendResultOnClientAsync<
-                    SessionResult<RemoteCommandSummary>,
-                    RemoteCommandResultRequest>(
-                    source,
-                    NetworkMessageTypes.MachineRemoteCommandResult,
-                    new RemoteCommandResultRequest(
-                        command.CommandId,
-                        succeeded,
-                        errorCode),
-                    timeout.Token);
-            if (!result.IsSuccess)
-            {
-                return;
-            }
-        }
-        catch
-        {
-            // The next heartbeat retries if the Server did not store the result.
-            return;
-        }
-
-        if (!succeeded || !ReferenceEquals(_client, source))
-        {
-            return;
-        }
-
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
-        ShowPage("login");
-        _remoteLocked = command.CommandType == RemoteCommandTypes.LockComputer;
-        UpdateButtonStates();
-        string message = _remoteLocked
-            ? "Máy đã bị quản trị viên khóa từ xa."
-            : "Quản trị viên đã kết thúc phiên và đăng xuất máy.";
-        SetStatus(message, error: _remoteLocked, success: !_remoteLocked);
-        MessageBox.Show(
-            this,
-            message,
-            _remoteLocked ? "Máy đã bị khóa" : "Đã đăng xuất",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
-    }
-
-    private void HandleHeartbeatFailure(
-        TcpClientAgent failedClient,
-        Exception exception)
-    {
-        if (IsDisposed || Disposing || _isClosing ||
-            _applicationLifetime.IsCancellationRequested || !IsHandleCreated)
-        {
-            return;
-        }
-
-        try
-        {
-            BeginInvoke(new Action(() =>
-            {
-                if (_isClosing || !ReferenceEquals(_client, failedClient))
-                {
-                    return;
-                }
-
-                SetConnectionState(ConnectionState.Disconnected);
-                SetStatus("Heartbeat thất bại. Client đã khóa giao dịch và đang khôi phục kết nối.",
-                    error: true);
-
-                if (Volatile.Read(ref _reconnectInProgress) == 1)
-                {
-                    Interlocked.Exchange(ref _reconnectRequested, 1);
-                    return;
-                }
-
-                _ = StartReconnectAsync(failedClient, automatic: true);
-            }));
-        }
-        catch (InvalidOperationException)
-        {
-            // Form có thể đang đóng khi callback heartbeat được đưa về UI thread.
-        }
-    }
-
-    private void HandleBalanceStatusChanged(
-        TcpClientAgent source,
-        SessionBalanceStatus status)
-    {
-        if (_isClosing || !ReferenceEquals(_client, source) || !IsHandleCreated)
-        {
-            return;
-        }
-
-        BeginInvoke(new Action(async () =>
-        {
-            if (_isClosing || !ReferenceEquals(_client, source)) return;
-
-            if (status.SessionEnded)
-            {
-                _activeSession = null;
-                _clientWelcome.Text = "Số dư còn lại: 0 đồng.";
-                _clientSession.Text = status.Message;
-                SetStatus(status.Message, error: true);
-                MessageBox.Show(
-                    this,
-                    status.Message,
-                    "Phiên đã tự động kết thúc",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-                try
-                {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
-                }
-                catch
-                {
-                    await ResetConnectionAsync(source);
-                }
-                _authenticated = false;
-                _balanceWarningShown = false;
-                ShowPage("login");
-                return;
-            }
-
-            if (!status.HasActiveSession) return;
-            _clientWelcome.Text = $"Số dư khả dụng ước tính: {status.RemainingBalance:N0} đồng.";
-            if (status.ShouldWarn)
-            {
-                _clientSession.Text =
-                    $"Còn khoảng {Math.Max(0, Math.Ceiling(status.EstimatedRemaining.TotalMinutes))} phút sử dụng.";
-                SetStatus(status.Message, error: true);
-                if (!_balanceWarningShown)
-                {
-                    _balanceWarningShown = true;
-                    MessageBox.Show(
-                        this,
-                        status.Message,
-                        "Cảnh báo số dư",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                }
-            }
-        }));
-    }
-
-    private async Task HandleNetworkFailureAsync()
-    {
-        if (_connectionState is ConnectionState.Reconnecting or
-            ConnectionState.Disconnected)
-        {
-            // Một callback từ request cũ không được phép hủy socket mới đang handshake.
-            return;
-        }
-
-        if (_connectionState == ConnectionState.Connected && _machineVerified)
-        {
-            await StartReconnectAsync(_client, automatic: true);
-            return;
-        }
-
-        await ResetConnectionAsync();
-        SetConnectionState(ConnectionState.Disconnected);
-    }
-
-    private Task StartReconnectAsync(
-        TcpClientAgent? failedClient,
-        bool automatic)
-    {
-        if (_isClosing || _applicationLifetime.IsCancellationRequested)
-        {
-            return Task.CompletedTask;
-        }
-
-        if (Interlocked.CompareExchange(ref _reconnectInProgress, 1, 0) != 0)
-        {
-            return _reconnectTask ?? Task.CompletedTask;
-        }
-
-        _reconnectTask = ReconnectCoreAsync(failedClient, automatic);
-        return _reconnectTask;
-    }
-
-    private async Task ReconnectCoreAsync(
-        TcpClientAgent? failedClient,
-        bool automatic)
-    {
-        try
-        {
-            SetConnectionState(ConnectionState.Reconnecting);
-            bool reset = await ResetConnectionAsync(
-                failedClient,
-                updateConnectionState: false);
-            if (!reset || _isClosing)
-            {
-                return;
-            }
-
-            ShowPage("login");
-            SetConnectionState(ConnectionState.Reconnecting);
-
-            TimeSpan[] retryDelays = automatic
-                ? [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)]
-                : [TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
-
-            Exception? lastError = null;
-            for (int attempt = 0; attempt < retryDelays.Length; attempt++)
-            {
-                CancellationToken cancellationToken = _applicationLifetime.Token;
-                if (retryDelays[attempt] > TimeSpan.Zero)
-                {
-                    await Task.Delay(retryDelays[attempt], cancellationToken);
-                }
-
-                if (_isClosing)
-                {
-                    return;
-                }
-
-                SetConnectionState(ConnectionState.Reconnecting);
-                SetStatus($"Đang kết nối lại với Server... lần thử {attempt + 1}/3");
-
-                using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken);
-                attemptTimeout.CancelAfter(TimeSpan.FromSeconds(20));
-
-                try
-                {
-                    VerifiedMachine verified = await ConnectAndHandshakeAsync(
-                        attemptTimeout.Token);
-                    if (_isClosing)
-                    {
-                        await ResetConnectionAsync(_client);
-                        return;
-                    }
-
-                    SetConnectionState(ConnectionState.Connected);
-                    ShowPage("login");
-                    SetStatus(
-                        $"Đã kết nối lại và xác thực máy {verified.MachineName}. " +
-                        "Vui lòng đăng nhập lại để tạo phiên mới.",
-                        success: true);
-                    return;
-                }
-                catch (OperationCanceledException)
-                    when (_applicationLifetime.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception exception)
-                {
-                    lastError = exception;
-                    await ResetConnectionAsync();
-                    if (!_isClosing)
-                    {
-                        SetConnectionState(ConnectionState.Reconnecting);
-                    }
-                }
-            }
-
-            SetConnectionState(ConnectionState.Disconnected);
-            SetStatus(
-                $"Không thể kết nối lại sau 3 lần thử. " +
-                $"Kiểm tra Server/mạng rồi bấm 'Kết nối lại Server'. " +
-                $"Chi tiết: {lastError?.Message}",
-                error: true);
-        }
-        catch (OperationCanceledException)
-            when (_applicationLifetime.IsCancellationRequested)
-        {
-            // Đóng ứng dụng đã hủy chu kỳ reconnect.
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _reconnectInProgress, 0);
-            _reconnectTask = null;
-            if (!_isClosing && !IsDisposed && IsHandleCreated)
-            {
-                UpdateButtonStates();
-                if (Interlocked.Exchange(ref _reconnectRequested, 0) == 1)
-                {
-                    _ = StartReconnectAsync(_client, automatic: true);
-                }
-            }
-        }
-    }
-
-    private async Task<bool> ResetConnectionAsync(
-        TcpClientAgent? expectedClient = null,
-        bool updateConnectionState = true)
-    {
-        TcpClientAgent? current = _client;
-        if (expectedClient is not null && !ReferenceEquals(current, expectedClient))
-        {
-            return false;
-        }
-
-        _client = null;
-        if (current is not null)
-        {
-            current.HeartbeatFailed -= HandleHeartbeatFailure;
-            current.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            current.HeartbeatReceived -= HandleHeartbeatReceived;
-            await current.DisposeAsync();
-        }
-
-        _activeSession = null;
-        _machineVerified = false;
-        _authenticated = false;
-        _balanceWarningShown = false;
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
-        _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
-        if (updateConnectionState)
-        {
-            SetConnectionState(ConnectionState.Disconnected);
-        }
-        else
-        {
-            UpdateButtonStates();
-        }
-        return true;
-    }
-
-    private void EnsureMachineVerified()
-    {
-        if (_client is null ||
-            !_machineVerified ||
-            _connectionState != ConnectionState.Connected)
-        {
-            throw new InvalidOperationException(
-                "Hãy kết nối và xác thực máy trạm với Server trước khi đăng nhập.");
-        }
-    }
-
-    private async Task<VerifiedMachine> ConnectAndHandshakeAsync(
-        CancellationToken cancellationToken)
-    {
-        string host = _machinePage.ServerHostInput.Text.Trim();
-        if (string.IsNullOrWhiteSpace(host))
-        {
-            throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
-        }
-        if (string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text))
-        {
-            throw new InvalidOperationException("Vui lòng nhập tên máy.");
-        }
-
-        byte[] machineKey;
-        try
-        {
-            machineKey = Convert.FromBase64String(_machinePage.MachineKeyInput.Text.Trim());
-        }
-        catch (FormatException)
-        {
-            throw new InvalidOperationException("Khóa máy Base64 không hợp lệ.");
-        }
-
-        if (machineKey.Length < 32)
-        {
-            CryptographicOperations.ZeroMemory(machineKey);
-            throw new InvalidOperationException("Khóa máy phải chứa ít nhất 32 byte.");
-        }
-
-        var client = new TcpClientAgent();
-        client.HeartbeatFailed += HandleHeartbeatFailure;
-        client.BalanceStatusChanged += HandleBalanceStatusChanged;
-        client.HeartbeatReceived += HandleHeartbeatReceived;
-        _client = client;
-
-        try
-        {
-            await client.ConnectAsync(
-                host,
-                ReadServerPort(),
-                cancellationToken,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
-
-            SessionResult<MachineHandshakeChallenge> challenge =
-                await SendResultOnClientAsync<
-                    SessionResult<MachineHandshakeChallenge>,
-                    MachineHandshakeBeginRequest>(
-                    client,
-                    NetworkMessageTypes.MachineHandshakeBegin,
-                    new MachineHandshakeBeginRequest(_machinePage.MachineNameInput.Text.Trim()),
-                    cancellationToken);
-            if (!challenge.IsSuccess || challenge.Value is null)
-            {
-                throw new InvalidOperationException(challenge.Message);
-            }
-
-            string proof = MachineHandshakeProof.ComputeBase64(machineKey, challenge.Value);
-            SessionResult<VerifiedMachine> completed =
-                await SendResultOnClientAsync<
-                    SessionResult<VerifiedMachine>,
-                    MachineHandshakeCompleteRequest>(
-                    client,
-                    NetworkMessageTypes.MachineHandshakeComplete,
-                    new MachineHandshakeCompleteRequest(challenge.Value.ChallengeId, proof),
-                    cancellationToken);
-            if (!completed.IsSuccess || completed.Value is null)
-            {
-                throw new InvalidOperationException(completed.Message);
-            }
-
-            _machineVerified = true;
-            _authenticated = false;
-            _activeSession = null;
-            client.StartHeartbeat(completed.Value.MachineName);
-            _machinePage.MachineStatusLabel.Text = $"Đã xác thực: {completed.Value.MachineName}";
-            _settings = DesktopSettings.Create(
-                _machinePage.ServerHostInput.Text,
-                ReadServerPort(),
-                SelectedMode(),
-                completed.Value.MachineName,
-                _machinePage.MachineKeyInput.Text,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
-            _settings.Save();
-            UpdateDeviceBadge();
-            return completed.Value;
-        }
-        catch
-        {
-            if (ReferenceEquals(_client, client))
-            {
-                _client = null;
-            }
-            client.HeartbeatFailed -= HandleHeartbeatFailure;
-            client.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            client.HeartbeatReceived -= HandleHeartbeatReceived;
-            await client.DisposeAsync();
-            _machineVerified = false;
-            throw;
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(machineKey);
-        }
-    }
-
-    private UserRole SelectedRole() =>
-        _forgotPage.RecoveryRoleInput.SelectedItem is UserRole role ? role : UserRole.Client;
-
-    private WorkstationMode SelectedMode() =>
-        _machinePage.DeviceModeInput.SelectedItem is WorkstationMode mode
-            ? mode
-            : WorkstationMode.Client;
-
-    private int ReadServerPort()
-    {
-        if (!int.TryParse(_machinePage.ServerPortInput.Text.Trim(), out int port) ||
-            port is < 1 or > 65535)
-        {
-            throw new InvalidOperationException(
-                "Cổng Server phải là số trong khoảng 1-65535.");
-        }
-
-        return port;
-    }
-
-    private async Task HandshakeAsync()
-    {
-        if (!Require(_machinePage.ServerHostInput, "Vui lòng nhập địa chỉ Server.")) return;
-        _ = ReadServerPort();
-        if (!Require(_machinePage.MachineNameInput, "Vui lòng nhập tên máy.")) return;
-        if (!Require(_machinePage.MachineKeyInput, "Vui lòng nhập khóa máy Base64.")) return;
-
-        await ResetConnectionAsync();
-        SetConnectionState(ConnectionState.Connecting);
-        try
-        {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
-                _applicationLifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
-
-            VerifiedMachine verified = await ConnectAndHandshakeAsync(timeout.Token);
-            SetConnectionState(ConnectionState.Connected);
-            ShowPage("login");
-            SetStatus(
-                $"Máy {verified.MachineName} đã xác thực. Có thể đăng nhập.",
-                success: true);
-        }
-        catch
-        {
-            await ResetConnectionAsync();
-            SetConnectionState(ConnectionState.Disconnected);
-            throw;
-        }
-    }
-
-    private async Task EndSessionAsync()
-    {
-        if (!_authenticated) return;
-        EnsureMachineVerified();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        if (_activeSession is not null)
-        {
-            SessionResult<UsageSessionSummary> ended =
-                await SendResultAsync<SessionResult<UsageSessionSummary>>(
-                    NetworkMessageTypes.SessionEnd,
-                    new EndUsageSessionRequest(_activeSession.SessionId, "DangXuat"),
-                    timeout.Token);
-            if (!ended.IsSuccess)
-                throw new InvalidOperationException(ended.Message);
-            _activeSession = null;
-        }
-
-        // Server huy session token theo context va tra COMMAND_RESULT.
-        await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
-        _authenticated = false;
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
-        ShowPage("login");
-        UpdateButtonStates();
-        SetStatus("Đã kết thúc phiên và đăng xuất.", success: true);
-    }
-
-    private static string? ReadError(NetworkMessage response)
-    {
-        if (response.Type != "ERROR") return null;
-        string code = "UNKNOWN";
-        string message = "Server đã từ chối yêu cầu.";
-        if (response.Data.ValueKind == JsonValueKind.Object)
-        {
-            if (response.Data.TryGetProperty("code", out JsonElement codeElement))
-                code = codeElement.ToString();
-            if (response.Data.TryGetProperty("message", out JsonElement messageElement))
-                message = messageElement.ToString();
-        }
-        return code == "E001"
-            ? "Server chưa triển khai lệnh này (E001)."
-            : $"{message} ({code})";
-    }
-
-    private void SetStatus(string message, bool error = false, bool success = false)
+    internal void SetStatus(string message, bool error = false, bool success = false)
     {
         _status.ForeColor = error
             ? Theme.Error
@@ -1519,7 +378,7 @@ public sealed class MainForm : Form
         _status.Text = message;
     }
 
-    private bool Require(TextBox field, string message)
+    internal bool Require(TextBox field, string message)
     {
         if (!string.IsNullOrWhiteSpace(field.Text)) return true;
         _errors.SetError(field, message);
@@ -1528,286 +387,14 @@ public sealed class MainForm : Form
         return false;
     }
 
-    private async Task LoginAsync()
+    internal void RenderConnectionState(ConnectionState state)
     {
-        EnsureMachineVerified();
-        if (!Require(_loginPage.UsernameInput, "Vui lòng nhập tên đăng nhập.")) return;
-        if (!Require(_loginPage.PasswordInput, "Vui lòng nhập mật khẩu.")) return;
-
-        string username = _loginPage.UsernameInput.Text.Trim();
-        string password = _loginPage.PasswordInput.Text;
-        try
+        (_connectionStatus.Text, _connectionStatus.ForeColor) = state switch
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            LoginResponse result = await SendResultAsync<LoginResponse>(
-                NetworkMessageTypes.AuthLogin,
-                new LoginRequest(username, password),
-                timeout.Token);
-            if (!result.IsSuccess || result.User is null)
-            {
-                SetStatus(result.Message, error: true);
-                MessageBox.Show(this, result.Message, "Đăng nhập thất bại",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            bool modeMatchesRole =
-                SelectedMode() == WorkstationMode.Client &&
-                result.User.Role == UserRole.Client ||
-                SelectedMode() == WorkstationMode.Administration &&
-                result.User.Role == UserRole.Administrator;
-            if (!modeMatchesRole)
-            {
-                await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
-                string requiredMode = result.User.Role == UserRole.Administrator
-                    ? "Máy quản trị"
-                    : "Máy khách";
-                throw new InvalidOperationException(
-                    $"Tài khoản này phải đăng nhập trên thiết bị được cấu hình là {requiredMode}.");
-            }
-
-            // Phien su dung phai mo tren dung TCP connection vua dang nhap.
-            if (result.User.Role == UserRole.Client)
-            {
-                SessionResult<UsageSessionSummary> started =
-                    await SendResultAsync<SessionResult<UsageSessionSummary>>(
-                        NetworkMessageTypes.SessionStart, new { }, timeout.Token);
-                if (!started.IsSuccess || started.Value is null)
-                    throw new InvalidOperationException(started.Message);
-                _activeSession = started.Value;
-                _balanceWarningShown = false;
-                _clientWelcome.Text =
-                    $"Xin chào {result.User.Username}. Số dư hiện tại: " +
-                    $"{started.Value.RemainingBalance:N0} đồng.";
-                _clientSession.Text =
-                    $"Phiên #{started.Value.SessionId} đã bắt đầu lúc " +
-                    $"{started.Value.StartedAt.ToLocalTime():HH:mm:ss}.";
-                await LoadProductsAsync(timeout.Token);
-            }
-            else
-            {
-                _adminWelcome.Text =
-                    $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
-                await _adminDashboard.InitializeAsync(timeout.Token);
-            }
-            _authenticated = true;
-            ShowPage(result.User.Role == UserRole.Client
-                ? "client-dashboard"
-                : "admin-dashboard");
-            UpdateButtonStates();
-            SetStatus($"Đăng nhập thành công: {username}.", success: true);
-        }
-        finally
-        {
-            _loginPage.PasswordInput.Clear();
-        }
-    }
-
-    private async Task LoadProductsAsync(CancellationToken cancellationToken = default)
-    {
-        EnsureMachineVerified();
-        List<ServiceItemSummary> products = await SendResultAsync<List<ServiceItemSummary>>(
-            NetworkMessageTypes.ProductList, new { }, cancellationToken);
-        _productGrid.Rows.Clear();
-        foreach (ServiceItemSummary product in products)
-        {
-            _productGrid.Rows.Add(product.Id, product.Name,
-                $"{product.UnitPrice:N0} đ", product.StockQuantity ?? 0);
-        }
-        if (_productGrid.Rows.Count > 0)
-            _productGrid.Rows[0].Selected = true;
-        SetStatus($"Đã tải {products.Count} sản phẩm.", success: true);
-    }
-
-    private async Task<JsonElement> SendAdminAsync(
-        string type,
-        object payload,
-        CancellationToken cancellationToken)
-    {
-        NetworkMessage response = await SendAsync(
-            type,
-            payload,
-            cancellationToken);
-        return response.Data.Clone();
-    }
-
-    private async Task PurchaseProductAsync()
-    {
-        EnsureMachineVerified();
-        if (!_authenticated || _activeSession is null)
-            throw new InvalidOperationException("Không có phiên sử dụng đang hoạt động.");
-        if (_productGrid.CurrentRow is null ||
-            !int.TryParse(Convert.ToString(_productGrid.CurrentRow.Cells["Id"].Value), out int productId))
-            throw new InvalidOperationException("Hãy chọn sản phẩm cần mua.");
-
-        int quantity = (int)_purchaseQuantity.Value;
-        Guid commandId = GetOrCreatePurchaseCommandId(productId, quantity);
-        InventoryResult<ProductPurchaseReceipt> purchase;
-        try
-        {
-            purchase = await SendResultAsync<InventoryResult<ProductPurchaseReceipt>>(
-                NetworkMessageTypes.ProductPurchase,
-                new PurchaseProductRequest(productId, quantity, commandId),
-                CancellationToken.None);
-        }
-        catch
-        {
-            // Giữ CommandId khi mất response. Sau khi reconnect, người dùng bấm
-            // mua lại đúng sản phẩm/số lượng sẽ nhận kết quả cũ thay vì bị trừ lần hai.
-            throw;
-        }
-
-        if (!purchase.IsSuccess || purchase.Value is null)
-        {
-            ClearPendingPurchaseCommand();
-            throw new InvalidOperationException(purchase.Message);
-        }
-
-        ClearPendingPurchaseCommand();
-        ProductPurchaseReceipt receipt = purchase.Value;
-        _clientWelcome.Text = $"Số dư còn lại: {receipt.RemainingBalance:N0} đồng.";
-        await LoadProductsAsync();
-        MessageBox.Show(this,
-            $"Mua hàng thành công!\nSản phẩm: {receipt.ProductName}\n" +
-            $"Số lượng: {receipt.Quantity}\nĐơn giá: {receipt.UnitPrice:N0} đ\n" +
-            $"Thành tiền: {receipt.TotalAmount:N0} đ\n" +
-            $"Số dư còn lại: {receipt.RemainingBalance:N0} đ",
-            "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    private Guid GetOrCreatePurchaseCommandId(int productId, int quantity)
-    {
-        if (_pendingPurchaseCommandId == Guid.Empty ||
-            _pendingPurchaseProductId != productId ||
-            _pendingPurchaseQuantity != quantity)
-        {
-            _pendingPurchaseCommandId = Guid.NewGuid();
-            _pendingPurchaseProductId = productId;
-            _pendingPurchaseQuantity = quantity;
-        }
-
-        return _pendingPurchaseCommandId;
-    }
-
-    private void ClearPendingPurchaseCommand()
-    {
-        _pendingPurchaseCommandId = Guid.Empty;
-        _pendingPurchaseProductId = 0;
-        _pendingPurchaseQuantity = 0;
-    }
-
-    private async Task RequestOtpAsync()
-    {
-        if (!Require(_forgotPage.IdentifierInput, "Vui lòng nhập tên đăng nhập hoặc email.")) return;
-        string identifier = _forgotPage.IdentifierInput.Text.Trim();
-        _recoveryStage = RecoveryStage.None;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
-            NetworkMessageTypes.AuthForgotPassword,
-            new RequestPasswordResetRequest(identifier, SelectedRole()),
-            timeout.Token);
-        if (result?.IsSuccess == true)
-        {
-            _recoveryStage = RecoveryStage.OtpRequested;
-            _otp.Clear();
-            ShowPage("otp");
-            SetStatus(result.Message);
-        }
-        else
-        {
-            SetStatus(result?.Message ?? "Server không trả kết quả yêu cầu OTP hợp lệ.", error: true);
-        }
-    }
-
-    private async Task VerifyOtpAsync()
-    {
-        if (_recoveryStage != RecoveryStage.OtpRequested)
-        {
-            SetStatus("Vui lòng yêu cầu OTP từ màn hình Quên mật khẩu trước.", error: true);
-            return;
-        }
-        if (!Require(_otp, "Vui lòng nhập mã OTP.")) return;
-        string otp = _otp.Text.Trim();
-        if (otp.Length != 6 || !otp.All(c => c >= '0' && c <= '9'))
-        {
-            _errors.SetError(_otp, "Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.");
-            SetStatus("Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.", error: true);
-            return;
-        }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
-            NetworkMessageTypes.AuthVerifyOtp,
-            new VerifyPasswordResetOtpRequest(
-                _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), otp),
-            timeout.Token);
-        if (result?.IsSuccess == true)
-        {
-            _recoveryStage = RecoveryStage.OtpVerified;
-            ShowPage("reset");
-            SetStatus(result.Message, success: true);
-        }
-        else
-        {
-            SetStatus(result?.Message ?? "Không thể xác minh OTP.", error: true);
-        }
-    }
-
-    private void InitializeComponent()
-    {
-
-    }
-
-    private async Task ResetPasswordAsync()
-    {
-        if (_recoveryStage != RecoveryStage.OtpVerified)
-        {
-            SetStatus("Bạn cần xác minh OTP thành công trước khi đặt lại mật khẩu.", error: true);
-            return;
-        }
-        if (!Require(_newPassword, "Vui lòng nhập mật khẩu mới.")) return;
-        if (!Require(_confirmPassword, "Vui lòng xác nhận mật khẩu mới.")) return;
-        if (_newPassword.Text.Length is < 8 or > 64)
-        {
-            _errors.SetError(_newPassword, "Mật khẩu phải có 8 đến 64 ký tự.");
-            SetStatus("Mật khẩu mới phải có từ 8 đến 64 ký tự.", error: true);
-            return;
-        }
-        if (_newPassword.Text != _confirmPassword.Text)
-        {
-            _errors.SetError(_confirmPassword, "Hai mật khẩu không giống nhau.");
-            SetStatus("Hai mật khẩu mới không trùng nhau.", error: true);
-            return;
-        }
-
-        string password = _newPassword.Text;
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
-                NetworkMessageTypes.AuthResetPassword,
-                new CompletePasswordResetRequest(
-                    _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), _otp.Text.Trim(), password),
-                timeout.Token);
-            if (result?.IsSuccess == true)
-            {
-                _recoveryStage = RecoveryStage.None;
-                _otp.Clear();
-                await ResetConnectionAsync();
-                ShowPage("login");
-                SetStatus(result.Message + " Hãy xác thực máy trước khi đăng nhập lại.", success: true);
-                MessageBox.Show(this, result.Message, "NetCafeManager",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            else
-            {
-                SetStatus(result?.Message ?? "Không thể đặt lại mật khẩu.", error: true);
-            }
-        }
-        finally
-        {
-            _newPassword.Clear();
-            _confirmPassword.Clear();
-        }
+            ConnectionState.Connected => ("Đã kết nối", Theme.Success),
+            ConnectionState.Connecting => ("Đang kết nối", Theme.Cyan),
+            ConnectionState.Reconnecting => ("Đang kết nối lại", Color.DarkOrange),
+            _ => ("Mất kết nối", Theme.Error)
+        };
     }
 }
-
