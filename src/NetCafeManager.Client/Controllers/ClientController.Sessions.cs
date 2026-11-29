@@ -1,0 +1,346 @@
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows.Forms;
+using NetCafeManager.Client.Networking;
+using NetCafeManager.Shared.Administration;
+using NetCafeManager.Shared.Authentication;
+using NetCafeManager.Shared.Networking;
+using NetCafeManager.Shared.Inventory;
+using NetCafeManager.Shared.Sessions;
+using static NetCafeManager.Client.PageUi;
+using NetCafeManager.Client.Pages;
+
+namespace NetCafeManager.Client.Controllers;
+
+internal sealed partial class ClientController
+{
+    private async Task ProcessHeartbeatAcknowledgementAsync(
+        IServerGateway source,
+        MachineHeartbeatAck acknowledgement)
+    {
+        if (_isClosing || !ReferenceEquals(_client, source))
+        {
+            return;
+        }
+
+        if (acknowledgement.ComputerStatus is { } status)
+        {
+            bool wasLocked = _remoteLocked;
+            _remoteLocked = status == ComputerStatuses.Locked;
+            if (wasLocked != _remoteLocked)
+            {
+                UpdateButtonStates();
+                if (!_remoteLocked)
+                {
+                    SetStatus("Máy đã được quản trị viên mở khóa.", success: true);
+                }
+            }
+        }
+
+        if (acknowledgement.PendingCommand is not { } command ||
+            !_remoteCommandsInProgress.Add(command.CommandId))
+        {
+            return;
+        }
+
+        try
+        {
+            await ExecuteRemoteCommandAsync(source, command);
+        }
+        finally
+        {
+            _remoteCommandsInProgress.Remove(command.CommandId);
+        }
+    }
+
+    private async Task ExecuteRemoteCommandAsync(
+        IServerGateway source,
+        PendingRemoteCommand command)
+    {
+        bool succeeded = false;
+        string? errorCode = null;
+        try
+        {
+            if (command.CommandType is not RemoteCommandTypes.LockComputer and
+                not RemoteCommandTypes.LogoutComputer)
+            {
+                errorCode = "UNSUPPORTED";
+            }
+            else
+            {
+                using var timeout =
+                    new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                if (_authenticated && _activeSession is not null)
+                {
+                    SessionResult<UsageSessionSummary> ended =
+                        await SendResultOnClientAsync<
+                            SessionResult<UsageSessionSummary>,
+                            EndUsageSessionRequest>(
+                            source,
+                            NetworkMessageTypes.SessionEnd,
+                            new EndUsageSessionRequest(
+                                _activeSession.SessionId,
+                                command.CommandType == RemoteCommandTypes.LockComputer
+                                    ? "KhoaTuXa"
+                                    : "DangXuatTuXa"),
+                            timeout.Token);
+                    if (!ended.IsSuccess)
+                    {
+                        throw new InvalidOperationException(ended.Message);
+                    }
+                    _activeSession = null;
+                }
+
+                if (_authenticated)
+                {
+                    await SendOnClientAsync(
+                        source,
+                        NetworkMessageTypes.AuthLogout,
+                        new { },
+                        timeout.Token);
+                    _authenticated = false;
+                }
+                succeeded = true;
+            }
+        }
+        catch
+        {
+            errorCode = "CLIENTERR";
+        }
+
+        try
+        {
+            using var timeout =
+                new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            SessionResult<RemoteCommandSummary> result =
+                await SendResultOnClientAsync<
+                    SessionResult<RemoteCommandSummary>,
+                    RemoteCommandResultRequest>(
+                    source,
+                    NetworkMessageTypes.MachineRemoteCommandResult,
+                    new RemoteCommandResultRequest(
+                        command.CommandId,
+                        succeeded,
+                        errorCode),
+                    timeout.Token);
+            if (!result.IsSuccess)
+            {
+                return;
+            }
+        }
+        catch
+        {
+            // The next heartbeat retries if the Server did not store the result.
+            return;
+        }
+
+        if (!succeeded || !ReferenceEquals(_client, source))
+        {
+            return;
+        }
+
+        _clientPage.WelcomeLabel.Text = string.Empty;
+        _clientPage.SessionLabel.Text = string.Empty;
+        _adminPage.WelcomeLabel.Text = string.Empty;
+        _adminPage.Dashboard.Clear();
+        ShowPage("login");
+        _remoteLocked = command.CommandType == RemoteCommandTypes.LockComputer;
+        UpdateButtonStates();
+        string message = _remoteLocked
+            ? "Máy đã bị quản trị viên khóa từ xa."
+            : "Quản trị viên đã kết thúc phiên và đăng xuất máy.";
+        SetStatus(message, error: _remoteLocked, success: !_remoteLocked);
+        MessageBox.Show(
+            _view,
+            message,
+            _remoteLocked ? "Máy đã bị khóa" : "Đã đăng xuất",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+    }
+
+    private void HandleBalanceStatusChanged(
+        IServerGateway source,
+        SessionBalanceStatus status)
+    {
+        if (_isClosing || !ReferenceEquals(_client, source) || !_view.IsHandleCreated)
+        {
+            return;
+        }
+
+        _view.BeginInvoke(new Action(async () =>
+        {
+            if (_isClosing || !ReferenceEquals(_client, source)) return;
+
+            if (status.SessionEnded)
+            {
+                _activeSession = null;
+                _clientPage.WelcomeLabel.Text = "Số dư còn lại: 0 đồng.";
+                _clientPage.SessionLabel.Text = status.Message;
+                SetStatus(status.Message, error: true);
+                MessageBox.Show(
+                    _view,
+                    status.Message,
+                    "Phiên đã tự động kết thúc",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+                }
+                catch
+                {
+                    await ResetConnectionAsync(source);
+                }
+                _authenticated = false;
+                _balanceWarningShown = false;
+                ShowPage("login");
+                return;
+            }
+
+            if (!status.HasActiveSession) return;
+            _clientPage.WelcomeLabel.Text = $"Số dư khả dụng ước tính: {status.RemainingBalance:N0} đồng.";
+            if (status.ShouldWarn)
+            {
+                _clientPage.SessionLabel.Text =
+                    $"Còn khoảng {Math.Max(0, Math.Ceiling(status.EstimatedRemaining.TotalMinutes))} phút sử dụng.";
+                SetStatus(status.Message, error: true);
+                if (!_balanceWarningShown)
+                {
+                    _balanceWarningShown = true;
+                    MessageBox.Show(
+                        _view,
+                        status.Message,
+                        "Cảnh báo số dư",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+        }));
+    }
+
+    internal async Task EndSessionAsync()
+    {
+        if (!_authenticated) return;
+        EnsureMachineVerified();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        if (_activeSession is not null)
+        {
+            SessionResult<UsageSessionSummary> ended =
+                await SendResultAsync<SessionResult<UsageSessionSummary>>(
+                    NetworkMessageTypes.SessionEnd,
+                    new EndUsageSessionRequest(_activeSession.SessionId, "DangXuat"),
+                    timeout.Token);
+            if (!ended.IsSuccess)
+                throw new InvalidOperationException(ended.Message);
+            _activeSession = null;
+        }
+
+        // Server huy session token theo context va tra COMMAND_RESULT.
+        await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+        _authenticated = false;
+        _clientPage.WelcomeLabel.Text = string.Empty;
+        _clientPage.SessionLabel.Text = string.Empty;
+        _adminPage.WelcomeLabel.Text = string.Empty;
+        _adminPage.Dashboard.Clear();
+        ShowPage("login");
+        UpdateButtonStates();
+        SetStatus("Đã kết thúc phiên và đăng xuất.", success: true);
+    }
+
+    internal async Task LoadProductsAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureMachineVerified();
+        List<ServiceItemSummary> products = await SendResultAsync<List<ServiceItemSummary>>(
+            NetworkMessageTypes.ProductList, new { }, cancellationToken);
+        _clientPage.ProductGrid.Rows.Clear();
+        foreach (ServiceItemSummary product in products)
+        {
+            _clientPage.ProductGrid.Rows.Add(product.Id, product.Name,
+                $"{product.UnitPrice:N0} đ", product.StockQuantity ?? 0);
+        }
+        if (_clientPage.ProductGrid.Rows.Count > 0)
+            _clientPage.ProductGrid.Rows[0].Selected = true;
+        SetStatus($"Đã tải {products.Count} sản phẩm.", success: true);
+    }
+
+    internal async Task<JsonElement> SendAdminAsync(
+        string type,
+        object payload,
+        CancellationToken cancellationToken)
+    {
+        NetworkMessage response = await SendAsync(
+            type,
+            payload,
+            cancellationToken);
+        return response.Data.Clone();
+    }
+
+    internal async Task PurchaseProductAsync()
+    {
+        EnsureMachineVerified();
+        if (!_authenticated || _activeSession is null)
+            throw new InvalidOperationException("Không có phiên sử dụng đang hoạt động.");
+        if (_clientPage.ProductGrid.CurrentRow is null ||
+            !int.TryParse(Convert.ToString(_clientPage.ProductGrid.CurrentRow.Cells["Id"].Value), out int productId))
+            throw new InvalidOperationException("Hãy chọn sản phẩm cần mua.");
+
+        int quantity = (int)_clientPage.PurchaseQuantity.Value;
+        Guid commandId = GetOrCreatePurchaseCommandId(productId, quantity);
+        InventoryResult<ProductPurchaseReceipt> purchase;
+        try
+        {
+            purchase = await SendResultAsync<InventoryResult<ProductPurchaseReceipt>>(
+                NetworkMessageTypes.ProductPurchase,
+                new PurchaseProductRequest(productId, quantity, commandId),
+                CancellationToken.None);
+        }
+        catch
+        {
+            // Giữ CommandId khi mất response. Sau khi reconnect, người dùng bấm
+            // mua lại đúng sản phẩm/số lượng sẽ nhận kết quả cũ thay vì bị trừ lần hai.
+            throw;
+        }
+
+        if (!purchase.IsSuccess || purchase.Value is null)
+        {
+            ClearPendingPurchaseCommand();
+            throw new InvalidOperationException(purchase.Message);
+        }
+
+        ClearPendingPurchaseCommand();
+        ProductPurchaseReceipt receipt = purchase.Value;
+        _clientPage.WelcomeLabel.Text = $"Số dư còn lại: {receipt.RemainingBalance:N0} đồng.";
+        await LoadProductsAsync();
+        MessageBox.Show(_view,
+            $"Mua hàng thành công!\nSản phẩm: {receipt.ProductName}\n" +
+            $"Số lượng: {receipt.Quantity}\nĐơn giá: {receipt.UnitPrice:N0} đ\n" +
+            $"Thành tiền: {receipt.TotalAmount:N0} đ\n" +
+            $"Số dư còn lại: {receipt.RemainingBalance:N0} đ",
+            "Thanh toán thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private Guid GetOrCreatePurchaseCommandId(int productId, int quantity)
+    {
+        if (_pendingPurchaseCommandId == Guid.Empty ||
+            _pendingPurchaseProductId != productId ||
+            _pendingPurchaseQuantity != quantity)
+        {
+            _pendingPurchaseCommandId = Guid.NewGuid();
+            _pendingPurchaseProductId = productId;
+            _pendingPurchaseQuantity = quantity;
+        }
+
+        return _pendingPurchaseCommandId;
+    }
+
+    private void ClearPendingPurchaseCommand()
+    {
+        _pendingPurchaseCommandId = Guid.Empty;
+        _pendingPurchaseProductId = 0;
+        _pendingPurchaseQuantity = 0;
+    }
+}
