@@ -11,6 +11,7 @@ using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Inventory;
 using NetCafeManager.Shared.Sessions;
 using static NetCafeManager.Client.PageUi;
+using NetCafeManager.Client.Pages;
 namespace NetCafeManager.Client;
 
 /// <summary>
@@ -89,8 +90,7 @@ public sealed class MainForm : Form
         Margin = new Padding(0, 5, 0, 13)
     };
 
-    private readonly TextBox _loginUsername = NewTextBox("Tên đăng nhập");
-    private readonly TextBox _loginPassword = NewTextBox("Mật khẩu", isPassword: true);
+    private readonly LoginControl _loginPage = new();
     private readonly TextBox _identifier = NewTextBox("Tên đăng nhập hoặc email đã đăng ký");
     private readonly TextBox _otp = NewTextBox("Mã OTP gồm 6 chữ số");
     private readonly TextBox _newPassword = NewTextBox("Mật khẩu mới", isPassword: true);
@@ -130,7 +130,6 @@ public sealed class MainForm : Form
     private readonly CancellationTokenSource _applicationLifetime = new();
 
     private Button? _handshakeButton;
-    private Button? _machineLink;
     private Button? _reconnectButton;
     private TcpClientAgent? _client;
     private Task? _reconnectTask;
@@ -145,13 +144,13 @@ public sealed class MainForm : Form
     private bool _balanceWarningShown;
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
-    private Button? _loginButton;
+    
     private Button? _requestOtpButton;
     private Button? _verifyOtpButton;
     private Button? _resetButton;
     private Button? _clientLogoutButton;
     private Button? _adminLogoutButton;
-    private CheckBox? _showLoginPassword;
+    
     private CheckBox? _showNewPasswords;
     private bool _busy;
     private RecoveryStage _recoveryStage;
@@ -282,7 +281,6 @@ public sealed class MainForm : Form
         _otp.MaxLength = 6;
         _newPassword.MaxLength = 64;
         _confirmPassword.MaxLength = 64;
-        _loginPassword.MaxLength = 64;
         _machineName.MaxLength = 50;
         _machineKey.MaxLength = 512;
         _serverHost.MaxLength = 253;
@@ -298,7 +296,7 @@ public sealed class MainForm : Form
         BuildPages();
         UpdateDeviceBadge();
         ShowPage("login");
-        Shown += (_, _) => _loginUsername.Focus();
+        Shown += (_, _) => _loginPage.UsernameInput.Focus();
     }
 
 
@@ -426,26 +424,23 @@ public sealed class MainForm : Form
         AddBackButton(machine, "login");
         RegisterPage("machine", machine);
 
-        // Màn hình đăng nhập chung. Người dùng không tự chọn vai trò.
-        TableLayoutPanel login = NewPage(
-            "ĐĂNG NHẬP", "Server sẽ xác định vai trò và mở giao diện phù hợp.");
-        _machineLink = NewButton("Thiết lập / xác thực thiết bị");
-        _machineLink.Click += (_, _) => ShowPage("machine");
-        AddItem(login, _machineLink);
-        AddItem(login, Hint("Thiết bị phải được xác thực trước khi đăng nhập."));
-        AddField(login, "Tên đăng nhập", _loginUsername);
-        AddField(login, "Mật khẩu", _loginPassword);
-        _showLoginPassword = NewCheckBox("Hiện mật khẩu");
-        _showLoginPassword.CheckedChanged += (_, _) =>
-            _loginPassword.UseSystemPasswordChar = !_showLoginPassword.Checked;
-        AddItem(login, _showLoginPassword);
-        _loginButton = NewButton("Đăng nhập", isPrimary: true);
-        _loginButton.Click += async (_, _) => await ExecuteAsync(LoginAsync);
-        AddItem(login, _loginButton);
-        Button forgotLink = NewButton("Quên mật khẩu?");
-        forgotLink.Click += (_, _) => ShowPage("forgot");
-        AddItem(login, forgotLink);
-        RegisterPage("login", login);
+        _loginPage.LoginRequested += async (_, _) =>
+            await ExecuteAsync(LoginAsync);
+
+        _loginPage.MachineSetupRequested += (_, _) =>
+            ShowPage("machine");
+
+        _loginPage.ForgotPasswordRequested += (_, _) =>
+            ShowPage("forgot");
+
+        _buttons.AddRange(new[]
+        {
+            _loginPage.LoginButton,
+            _loginPage.MachineSetupButton,
+            _loginPage.ForgotPasswordButton
+        });
+
+        RegisterPage("login", _loginPage);
 
         TableLayoutPanel clientDashboard = NewPage(
             "GIAO DIỆN KHÁCH HÀNG", "Phiên sử dụng được tính và lưu trên Server.");
@@ -576,7 +571,7 @@ public sealed class MainForm : Form
     {
         // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
-            _loginPassword.Clear();
+            _loginPage.PasswordInput.Clear();
         if (_currentPage == "reset" && key != "reset")
         {
             _newPassword.Clear();
@@ -599,7 +594,7 @@ public sealed class MainForm : Form
         AcceptButton = key switch
         {
             "machine" => _handshakeButton,
-            "login" => _loginButton,
+            "login" => _loginPage.LoginButton,
             "client-dashboard" => _clientLogoutButton,
             "admin-dashboard" => _adminLogoutButton,
             "forgot" => _requestOtpButton,
@@ -614,7 +609,7 @@ public sealed class MainForm : Form
             Control focus = key switch
             {
                 "machine" => _machineName,
-                "login" => _loginUsername,
+                "login" => _loginPage.UsernameInput,
                 "forgot" => _identifier,
                 "otp" => _otp,
                 "reset" => _newPassword,
@@ -650,15 +645,15 @@ public sealed class MainForm : Form
             _clientLogoutButton.Enabled = !_busy && connected && _authenticated;
         if (_adminLogoutButton is not null)
             _adminLogoutButton.Enabled = !_busy && connected && _authenticated;
-        if (_machineLink is not null)
-            _machineLink.Enabled = !_busy && !_authenticated &&
+        if (_loginPage.MachineSetupButton is not null)
+            _loginPage.MachineSetupButton.Enabled = !_busy && !_authenticated &&
                                    _connectionState is not ConnectionState.Reconnecting and
                                    not ConnectionState.Connecting;
         if (_handshakeButton is not null)
             _handshakeButton.Enabled = !_busy && !_authenticated &&
                                        _connectionState == ConnectionState.Disconnected;
-        if (_loginButton is not null)
-            _loginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
+        if (_loginPage.LoginButton is not null)
+            _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
         if (_purchaseButton is not null)
             _purchaseButton.Enabled = !_busy && canUseSession;
         if (_refreshProductsButton is not null)
@@ -1563,11 +1558,11 @@ public sealed class MainForm : Form
     private async Task LoginAsync()
     {
         EnsureMachineVerified();
-        if (!Require(_loginUsername, "Vui lòng nhập tên đăng nhập.")) return;
-        if (!Require(_loginPassword, "Vui lòng nhập mật khẩu.")) return;
+        if (!Require(_loginPage.UsernameInput, "Vui lòng nhập tên đăng nhập.")) return;
+        if (!Require(_loginPage.PasswordInput, "Vui lòng nhập mật khẩu.")) return;
 
-        string username = _loginUsername.Text.Trim();
-        string password = _loginPassword.Text;
+        string username = _loginPage.UsernameInput.Text.Trim();
+        string password = _loginPage.PasswordInput.Text;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -1631,7 +1626,7 @@ public sealed class MainForm : Form
         }
         finally
         {
-            _loginPassword.Clear();
+            _loginPage.PasswordInput.Clear();
         }
     }
 
