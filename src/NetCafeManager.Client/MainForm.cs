@@ -64,16 +64,9 @@ public sealed class MainForm : Form
     private DesktopSettings _settings = DesktopSettings.Load();
     private readonly MachineSetupControl _machinePage = new();
 
-    private readonly ComboBox _recoveryRole = new()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList,
-        AccessibleName = "Vai trò tài khoản khôi phục",
-        Font = new Font("Segoe UI", 11),
-        Margin = new Padding(0, 5, 0, 13)
-    };
+    private readonly ForgotPasswordControl _forgotPage = new();
 
     private readonly LoginControl _loginPage = new();
-    private readonly TextBox _identifier = NewTextBox("Tên đăng nhập hoặc email đã đăng ký");
     private readonly TextBox _otp = NewTextBox("Mã OTP gồm 6 chữ số");
     private readonly TextBox _newPassword = NewTextBox("Mật khẩu mới", isPassword: true);
     private readonly TextBox _confirmPassword = NewTextBox("Xác nhận mật khẩu mới", isPassword: true);
@@ -126,7 +119,6 @@ public sealed class MainForm : Form
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     
-    private Button? _requestOtpButton;
     private Button? _verifyOtpButton;
     private Button? _resetButton;
     private Button? _clientLogoutButton;
@@ -218,9 +210,9 @@ public sealed class MainForm : Form
                 ? "Máy quản trị"
                 : "Máy khách";
         };
-        _recoveryRole.Items.AddRange([UserRole.Client, UserRole.Administrator]);
-        _recoveryRole.SelectedItem = UserRole.Client;
-        _recoveryRole.SelectedIndexChanged += (_, _) => InvalidateRecovery();
+        _forgotPage.RecoveryRoleInput.Items.AddRange([UserRole.Client, UserRole.Administrator]);
+        _forgotPage.RecoveryRoleInput.SelectedItem = UserRole.Client;
+        _forgotPage.RecoveryRoleInput.SelectedIndexChanged += (_, _) => InvalidateRecovery();
         _machinePage.MachineNameInput.TextChanged += async (_, _) =>
         {
             UpdateDeviceBadge();
@@ -271,7 +263,7 @@ public sealed class MainForm : Form
 
         // Neu nguoi dung sua tai khoan trong khi dang khoi phuc,
         // phai xac minh OTP lai; khong giu trang thai cu.
-        _identifier.TextChanged += (_, _) => InvalidateRecovery();
+        _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
 
         BuildLayout();
         BuildPages();
@@ -451,24 +443,30 @@ public sealed class MainForm : Form
         AddItem(adminDashboard, _adminLogoutButton);
         RegisterPage("admin-dashboard", adminDashboard);
 
-        // Man hinh 2: Yeu cau OTP.
-        TableLayoutPanel forgot = NewPage(
-            "QUÊN MẬT KHẨU", "Nhập thông tin tài khoản để yêu cầu mã OTP.");
-        AddField(forgot, "Tên đăng nhập hoặc email", _identifier);
-        AddField(forgot, "Vai trò tài khoản", _recoveryRole);
-        AddItem(forgot, Hint("Mã xác nhận sẽ được gửi về email đăng ký nếu thông tin hợp lệ."));
-        _requestOtpButton = NewButton("Yêu cầu mã OTP", isPrimary: true);
-        _requestOtpButton.Click += async (_, _) => await ExecuteAsync(RequestOtpAsync);
-        AddItem(forgot, _requestOtpButton);
-        Button previewOtp = NewButton("Xem trước giao diện nhập OTP");
-        previewOtp.Click += (_, _) =>
+        // Forgot Password - Giai đoạn 2.5
+
+        _forgotPage.RequestOtpRequested += async (_, _) =>
+            await ExecuteAsync(RequestOtpAsync);
+
+        _forgotPage.PreviewOtpRequested += (_, _) =>
         {
             ShowPage("otp");
-            SetStatus("Chế độ xem trước: muốn xác minh OTP cần yêu cầu mã trước.");
+
+            SetStatus(
+                "Chế độ xem trước: muốn xác minh OTP cần yêu cầu mã trước.");
         };
-        AddItem(forgot, previewOtp);
-        AddBackButton(forgot, "login");
-        RegisterPage("forgot", forgot);
+
+        _forgotPage.BackRequested += (_, _) =>
+            ShowPage("login");
+
+        _buttons.AddRange(new[]
+        {
+            _forgotPage.RequestOtpButton,
+            _forgotPage.PreviewOtpButton,
+            _forgotPage.BackButton
+        });
+
+        RegisterPage("forgot", _forgotPage);
 
         // Man hinh 3: Xac minh OTP.
         TableLayoutPanel otpPage = NewPage(
@@ -572,7 +570,7 @@ public sealed class MainForm : Form
             "login" => _loginPage.LoginButton,
             "client-dashboard" => _clientLogoutButton,
             "admin-dashboard" => _adminLogoutButton,
-            "forgot" => _requestOtpButton,
+            "forgot" => _forgotPage.RequestOtpButton,
             "otp" => _verifyOtpButton,
             "reset" => _resetButton,
             _ => null
@@ -585,7 +583,7 @@ public sealed class MainForm : Form
             {
                 "machine" => _machinePage.MachineNameInput,
                 "login" => _loginPage.UsernameInput,
-                "forgot" => _identifier,
+                "forgot" => _forgotPage.IdentifierInput,
                 "otp" => _otp,
                 "reset" => _newPassword,
                 _ => _pageHost
@@ -608,8 +606,8 @@ public sealed class MainForm : Form
             ConnectionState.Connecting;
         bool canUseSession = connected && _authenticated && _activeSession is not null;
 
-        if (_requestOtpButton is not null)
-            _requestOtpButton.Enabled = !_busy && !reconnecting;
+        if (_forgotPage.RequestOtpButton is not null)
+            _forgotPage.RequestOtpButton.Enabled = !_busy && !reconnecting;
         if (_verifyOtpButton is not null)
             _verifyOtpButton.Enabled = !_busy && !reconnecting &&
                                        _recoveryStage == RecoveryStage.OtpRequested;
@@ -1418,7 +1416,7 @@ public sealed class MainForm : Form
     }
 
     private UserRole SelectedRole() =>
-        _recoveryRole.SelectedItem is UserRole role ? role : UserRole.Client;
+        _forgotPage.RecoveryRoleInput.SelectedItem is UserRole role ? role : UserRole.Client;
 
     private WorkstationMode SelectedMode() =>
         _machinePage.DeviceModeInput.SelectedItem is WorkstationMode mode
@@ -1700,8 +1698,8 @@ public sealed class MainForm : Form
 
     private async Task RequestOtpAsync()
     {
-        if (!Require(_identifier, "Vui lòng nhập tên đăng nhập hoặc email.")) return;
-        string identifier = _identifier.Text.Trim();
+        if (!Require(_forgotPage.IdentifierInput, "Vui lòng nhập tên đăng nhập hoặc email.")) return;
+        string identifier = _forgotPage.IdentifierInput.Text.Trim();
         _recoveryStage = RecoveryStage.None;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
@@ -1740,7 +1738,7 @@ public sealed class MainForm : Form
         PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
             NetworkMessageTypes.AuthVerifyOtp,
             new VerifyPasswordResetOtpRequest(
-                _identifier.Text.Trim(), SelectedRole(), otp),
+                _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), otp),
             timeout.Token);
         if (result?.IsSuccess == true)
         {
@@ -1788,7 +1786,7 @@ public sealed class MainForm : Form
             PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
                 NetworkMessageTypes.AuthResetPassword,
                 new CompletePasswordResetRequest(
-                    _identifier.Text.Trim(), SelectedRole(), _otp.Text.Trim(), password),
+                    _forgotPage.IdentifierInput.Text.Trim(), SelectedRole(), _otp.Text.Trim(), password),
                 timeout.Token);
             if (result?.IsSuccess == true)
             {
