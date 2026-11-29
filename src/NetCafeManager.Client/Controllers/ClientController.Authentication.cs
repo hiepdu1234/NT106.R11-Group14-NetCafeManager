@@ -109,7 +109,7 @@ internal sealed partial class ClientController
             {
                 _adminPage.WelcomeLabel.Text =
                     $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
-                await _adminPage.Dashboard.InitializeAsync(timeout.Token);
+                // Dashboard data is loaded independently after authentication.
             }
             if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing || _remoteLocked)
                 throw new InvalidOperationException("Trạng thái thiết bị đã thay đổi. Hãy xác thực và đăng nhập lại.");
@@ -117,6 +117,8 @@ internal sealed partial class ClientController
             ShowPage(targetPage);
             UpdateButtonStates();
             SetStatus($"Đăng nhập thành công: {username}.", success: true);
+            if (result.User.Role == UserRole.Administrator)
+                _adminPage.Dashboard.StartSession();
         }
         catch
         {

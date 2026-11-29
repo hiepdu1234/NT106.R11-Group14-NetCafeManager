@@ -383,6 +383,7 @@ internal sealed partial class ClientController
             return false;
         }
 
+        _adminPage.Dashboard.Clear();
         _client = null;
         if (current is not null)
         {
@@ -399,7 +400,6 @@ internal sealed partial class ClientController
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
         _adminPage.WelcomeLabel.Text = string.Empty;
-        _adminPage.Dashboard.Clear();
         _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
         if (updateConnectionState)
         {
