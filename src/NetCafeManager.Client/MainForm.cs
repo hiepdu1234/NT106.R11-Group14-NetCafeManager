@@ -97,8 +97,8 @@ public sealed class MainForm : Form
         BuildLayout();
         BuildPages();
         UpdateDeviceBadge();
-        ShowPage("login");
-        Shown += (_, _) => _loginPage.UsernameInput.Focus();
+        ShowPage("machine");
+        Shown += async (_, _) => await _controller.InitializeStartupAsync();
     }
 
     private void BuildLayout()
@@ -211,10 +211,14 @@ public sealed class MainForm : Form
         _machinePage.BackRequested += (_, _) =>
             ShowPage("login");
 
+        _machinePage.ForgotPasswordRequested += (_, _) =>
+            ShowPage("forgot");
+
         _buttons.AddRange(new[]
         {
             _machinePage.HandshakeButton,
-            _machinePage.BackButton
+            _machinePage.BackButton,
+            _machinePage.ForgotPasswordButton
         });
 
         RegisterPage("machine", _machinePage);
@@ -308,6 +312,9 @@ public sealed class MainForm : Form
 
     internal void ShowPage(string key)
     {
+        // Cấu hình đã lưu không đồng nghĩa với máy đã được Server xác thực.
+        if (key == "login" && !_controller.CanOpenLogin)
+            key = "machine";
         // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
             _loginPage.PasswordInput.Clear();
@@ -318,7 +325,7 @@ public sealed class MainForm : Form
         }
         if (_currentPage == "otp" && key != "otp" && key != "reset")
             _otpPage.OtpInput.Clear();
-        if (key == "login")
+        if (key is "login" or "machine")
         {
             _otpPage.OtpInput.Clear();
             _controller.ResetRecoveryStage();

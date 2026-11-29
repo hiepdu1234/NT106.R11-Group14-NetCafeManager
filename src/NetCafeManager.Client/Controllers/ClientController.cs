@@ -60,6 +60,10 @@ internal sealed partial class ClientController
 
     internal ClientController(MainForm view) => _view = view;
 
+    internal bool CanOpenLogin =>
+        _machineVerified && _client is not null &&
+        _connectionState == ConnectionState.Connected;
+
     internal void Initialize()
     {
         _machinePage.ServerHostInput.Text = _settings.ServerHost;
@@ -87,11 +91,7 @@ internal sealed partial class ClientController
         {
             UpdateDeviceBadge();
             UpdateButtonStates();
-            if (_machineVerified || _authenticated)
-            {
-                await ResetConnectionAsync();
-                SetStatus("Tên máy đã đổi. Hãy xác thực máy lại.");
-            }
+            await InvalidateConnectionSettingsAsync();
         };
         _machinePage.ServerHostInput.TextChanged += async (_, _) =>
         {
@@ -110,15 +110,15 @@ internal sealed partial class ClientController
         };
         _machinePage.ServerCertificateInput.TextChanged += async (_, _) =>
             await InvalidateConnectionSettingsAsync();
-        _machinePage.MachineKeyInput.TextChanged += (_, _) => UpdateButtonStates();
+        _machinePage.MachineKeyInput.TextChanged += async (_, _) =>
+        {
+            UpdateButtonStates();
+            await InvalidateConnectionSettingsAsync();
+        };
         _machinePage.DeviceModeInput.SelectedIndexChanged += async (_, _) =>
         {
             UpdateDeviceBadge();
-            if (_authenticated)
-            {
-                await ResetConnectionAsync();
-                ShowPage("login");
-            }
+            await InvalidateConnectionSettingsAsync();
         };
 
         _machinePage.MachineNameInput.MaxLength = 50;
@@ -198,6 +198,18 @@ internal sealed partial class ClientController
             ConnectionState.Connecting;
         bool canUseSession = connected && _authenticated && _activeSession is not null;
 
+        // Không đổi cấu hình giữa lúc handshake/reconnect đang sử dụng dữ liệu này.
+        bool canEditSettings = !_busy && !reconnecting && !_authenticated && !_isClosing;
+        _machinePage.ServerHostInput.Enabled = canEditSettings;
+        _machinePage.ServerPortInput.Enabled = canEditSettings;
+        _machinePage.UseTlsInput.Enabled = canEditSettings;
+        _machinePage.ServerCertificateInput.Enabled = canEditSettings && _machinePage.UseTlsInput.Checked;
+        _machinePage.MachineNameInput.Enabled = canEditSettings;
+        _machinePage.MachineKeyInput.Enabled = canEditSettings;
+        _machinePage.DeviceModeInput.Enabled = canEditSettings;
+        _machinePage.BackButton.Enabled = !_busy && CanOpenLogin && !_authenticated;
+        _machinePage.ForgotPasswordButton.Enabled = !_busy && !reconnecting && !_authenticated;
+
         if (_forgotPage.RequestOtpButton is not null)
             _forgotPage.RequestOtpButton.Enabled = !_busy && !reconnecting;
         if (_otpPage.VerifyOtpButton is not null)
@@ -244,7 +256,9 @@ internal sealed partial class ClientController
         }
         catch (OperationCanceledException)
         {
-            SetStatus("Yêu cầu tới Server bị timeout. Đang kiểm tra và khôi phục kết nối.", error: true);
+            SetStatus(_connectionState == ConnectionState.Disconnected
+                ? "Yêu cầu tới Server bị timeout. Hãy kiểm tra cấu hình và thử lại."
+                : "Yêu cầu tới Server bị timeout. Đang kiểm tra và khôi phục kết nối.", error: true);
             await HandleNetworkFailureAsync();
         }
         catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException)
