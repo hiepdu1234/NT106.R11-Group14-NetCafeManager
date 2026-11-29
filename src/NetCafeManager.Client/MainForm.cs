@@ -69,33 +69,9 @@ public sealed class MainForm : Form
     private readonly LoginControl _loginPage = new();
     private readonly RecoveryOtpControl _otpPage = new();
     private readonly ResetPasswordControl _resetPage = new();
-    private readonly Label _clientWelcome = Hint("");
-    private readonly Label _clientSession = Hint("");
+    private readonly ClientDashboardControl _clientPage = new();
     private readonly Label _adminWelcome = Hint("");
     private readonly AdminDashboardControl _adminDashboard;
-    private readonly DataGridView _productGrid = new()
-    {
-        Dock = DockStyle.Top,
-        Height = 220,
-        ReadOnly = true,
-        AllowUserToAddRows = false,
-        AllowUserToDeleteRows = false,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-        SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        MultiSelect = false,
-        RowHeadersVisible = false
-    };
-    private readonly NumericUpDown _purchaseQuantity = new()
-    {
-        Minimum = 1,
-        Maximum = 1000,
-        Value = 1,
-        Width = 110,
-        Font = new Font("Segoe UI", 11),
-        ThousandsSeparator = true
-    };
-    private Button? _purchaseButton;
-    private Button? _refreshProductsButton;
     private Guid _pendingPurchaseCommandId;
     private int _pendingPurchaseProductId;
     private int _pendingPurchaseQuantity;
@@ -118,7 +94,6 @@ public sealed class MainForm : Form
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     
-    private Button? _clientLogoutButton;
     private Button? _adminLogoutButton;
     
     private bool _busy;
@@ -402,30 +377,11 @@ public sealed class MainForm : Form
 
         RegisterPage("login", _loginPage);
 
-        TableLayoutPanel clientDashboard = NewPage(
-            "GIAO DIỆN KHÁCH HÀNG", "Phiên sử dụng được tính và lưu trên Server.");
-        AddItem(clientDashboard, _clientWelcome);
-        AddItem(clientDashboard, _clientSession);
-        AddItem(clientDashboard, Hint("CHỌN SẢN PHẨM VÀ MUA BẰNG SỐ DƯ"));
-        _productGrid.Columns.Add("Id", "Mã");
-        _productGrid.Columns.Add("Name", "Sản phẩm");
-        _productGrid.Columns.Add("UnitPrice", "Đơn giá");
-        _productGrid.Columns.Add("StockQuantity", "Tồn kho");
-        AddItem(clientDashboard, _productGrid);
-        var purchaseRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 8, 0, 8) };
-        purchaseRow.Controls.Add(new Label { Text = "Số lượng:", AutoSize = true, Padding = new Padding(0, 8, 8, 0) });
-        purchaseRow.Controls.Add(_purchaseQuantity);
-        _purchaseButton = NewButton("Mua bằng số dư", isPrimary: true);
-        _purchaseButton.Click += async (_, _) => await ExecuteAsync(PurchaseProductAsync);
-        purchaseRow.Controls.Add(_purchaseButton);
-        _refreshProductsButton = NewButton("Làm mới sản phẩm");
-        _refreshProductsButton.Click += async (_, _) => await ExecuteAsync(() => LoadProductsAsync());
-        purchaseRow.Controls.Add(_refreshProductsButton);
-        AddItem(clientDashboard, purchaseRow);
-        _clientLogoutButton = NewButton("Kết thúc phiên và đăng xuất", isPrimary: true);
-        _clientLogoutButton.Click += async (_, _) => await ExecuteAsync(EndSessionAsync);
-        AddItem(clientDashboard, _clientLogoutButton);
-        RegisterPage("client-dashboard", clientDashboard);
+        _clientPage.PurchaseRequested += async (_, _) => await ExecuteAsync(PurchaseProductAsync);
+        _clientPage.RefreshProductsRequested += async (_, _) => await ExecuteAsync(() => LoadProductsAsync());
+        _clientPage.LogoutRequested += async (_, _) => await ExecuteAsync(EndSessionAsync);
+        _buttons.AddRange(new[] { _clientPage.PurchaseButton, _clientPage.RefreshProductsButton, _clientPage.LogoutButton });
+        RegisterPage("client-dashboard", _clientPage);
 
         TableLayoutPanel adminDashboard = NewPage(
             "QUẢN TRỊ MÁY CHỦ", "Mọi thao tác quản trị vẫn được Server kiểm tra quyền.");
@@ -523,7 +479,7 @@ public sealed class MainForm : Form
         {
             "machine" => _machinePage.HandshakeButton,
             "login" => _loginPage.LoginButton,
-            "client-dashboard" => _clientLogoutButton,
+            "client-dashboard" => _clientPage.LogoutButton,
             "admin-dashboard" => _adminLogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
             "otp" => _otpPage.VerifyOtpButton,
@@ -569,8 +525,8 @@ public sealed class MainForm : Form
         if (_resetPage.ResetButton is not null)
             _resetPage.ResetButton.Enabled = !_busy && !reconnecting &&
                                    _recoveryStage == RecoveryStage.OtpVerified;
-        if (_clientLogoutButton is not null)
-            _clientLogoutButton.Enabled = !_busy && connected && _authenticated;
+        if (_clientPage.LogoutButton is not null)
+            _clientPage.LogoutButton.Enabled = !_busy && connected && _authenticated;
         if (_adminLogoutButton is not null)
             _adminLogoutButton.Enabled = !_busy && connected && _authenticated;
         if (_loginPage.MachineSetupButton is not null)
@@ -582,10 +538,10 @@ public sealed class MainForm : Form
                                        _connectionState == ConnectionState.Disconnected;
         if (_loginPage.LoginButton is not null)
             _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
-        if (_purchaseButton is not null)
-            _purchaseButton.Enabled = !_busy && canUseSession;
-        if (_refreshProductsButton is not null)
-            _refreshProductsButton.Enabled = !_busy && canUseSession;
+        if (_clientPage.PurchaseButton is not null)
+            _clientPage.PurchaseButton.Enabled = !_busy && canUseSession;
+        if (_clientPage.RefreshProductsButton is not null)
+            _clientPage.RefreshProductsButton.Enabled = !_busy && canUseSession;
         if (_reconnectButton is not null)
             _reconnectButton.Enabled = !_busy &&
                                        _connectionState == ConnectionState.Disconnected &&
@@ -954,8 +910,8 @@ public sealed class MainForm : Form
             return;
         }
 
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
+        _clientPage.WelcomeLabel.Text = string.Empty;
+        _clientPage.SessionLabel.Text = string.Empty;
         _adminWelcome.Text = string.Empty;
         _adminDashboard.Clear();
         ShowPage("login");
@@ -1027,8 +983,8 @@ public sealed class MainForm : Form
             if (status.SessionEnded)
             {
                 _activeSession = null;
-                _clientWelcome.Text = "Số dư còn lại: 0 đồng.";
-                _clientSession.Text = status.Message;
+                _clientPage.WelcomeLabel.Text = "Số dư còn lại: 0 đồng.";
+                _clientPage.SessionLabel.Text = status.Message;
                 SetStatus(status.Message, error: true);
                 MessageBox.Show(
                     this,
@@ -1052,10 +1008,10 @@ public sealed class MainForm : Form
             }
 
             if (!status.HasActiveSession) return;
-            _clientWelcome.Text = $"Số dư khả dụng ước tính: {status.RemainingBalance:N0} đồng.";
+            _clientPage.WelcomeLabel.Text = $"Số dư khả dụng ước tính: {status.RemainingBalance:N0} đồng.";
             if (status.ShouldWarn)
             {
-                _clientSession.Text =
+                _clientPage.SessionLabel.Text =
                     $"Còn khoảng {Math.Max(0, Math.Ceiling(status.EstimatedRemaining.TotalMinutes))} phút sử dụng.";
                 SetStatus(status.Message, error: true);
                 if (!_balanceWarningShown)
@@ -1236,8 +1192,8 @@ public sealed class MainForm : Form
         _machineVerified = false;
         _authenticated = false;
         _balanceWarningShown = false;
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
+        _clientPage.WelcomeLabel.Text = string.Empty;
+        _clientPage.SessionLabel.Text = string.Empty;
         _adminWelcome.Text = string.Empty;
         _adminDashboard.Clear();
         _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
@@ -1440,8 +1396,8 @@ public sealed class MainForm : Form
         // Server huy session token theo context va tra COMMAND_RESULT.
         await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
         _authenticated = false;
-        _clientWelcome.Text = string.Empty;
-        _clientSession.Text = string.Empty;
+        _clientPage.WelcomeLabel.Text = string.Empty;
+        _clientPage.SessionLabel.Text = string.Empty;
         _adminWelcome.Text = string.Empty;
         _adminDashboard.Clear();
         ShowPage("login");
@@ -1531,10 +1487,10 @@ public sealed class MainForm : Form
                     throw new InvalidOperationException(started.Message);
                 _activeSession = started.Value;
                 _balanceWarningShown = false;
-                _clientWelcome.Text =
+                _clientPage.WelcomeLabel.Text =
                     $"Xin chào {result.User.Username}. Số dư hiện tại: " +
                     $"{started.Value.RemainingBalance:N0} đồng.";
-                _clientSession.Text =
+                _clientPage.SessionLabel.Text =
                     $"Phiên #{started.Value.SessionId} đã bắt đầu lúc " +
                     $"{started.Value.StartedAt.ToLocalTime():HH:mm:ss}.";
                 await LoadProductsAsync(timeout.Token);
@@ -1563,14 +1519,14 @@ public sealed class MainForm : Form
         EnsureMachineVerified();
         List<ServiceItemSummary> products = await SendResultAsync<List<ServiceItemSummary>>(
             NetworkMessageTypes.ProductList, new { }, cancellationToken);
-        _productGrid.Rows.Clear();
+        _clientPage.ProductGrid.Rows.Clear();
         foreach (ServiceItemSummary product in products)
         {
-            _productGrid.Rows.Add(product.Id, product.Name,
+            _clientPage.ProductGrid.Rows.Add(product.Id, product.Name,
                 $"{product.UnitPrice:N0} đ", product.StockQuantity ?? 0);
         }
-        if (_productGrid.Rows.Count > 0)
-            _productGrid.Rows[0].Selected = true;
+        if (_clientPage.ProductGrid.Rows.Count > 0)
+            _clientPage.ProductGrid.Rows[0].Selected = true;
         SetStatus($"Đã tải {products.Count} sản phẩm.", success: true);
     }
 
@@ -1591,11 +1547,11 @@ public sealed class MainForm : Form
         EnsureMachineVerified();
         if (!_authenticated || _activeSession is null)
             throw new InvalidOperationException("Không có phiên sử dụng đang hoạt động.");
-        if (_productGrid.CurrentRow is null ||
-            !int.TryParse(Convert.ToString(_productGrid.CurrentRow.Cells["Id"].Value), out int productId))
+        if (_clientPage.ProductGrid.CurrentRow is null ||
+            !int.TryParse(Convert.ToString(_clientPage.ProductGrid.CurrentRow.Cells["Id"].Value), out int productId))
             throw new InvalidOperationException("Hãy chọn sản phẩm cần mua.");
 
-        int quantity = (int)_purchaseQuantity.Value;
+        int quantity = (int)_clientPage.PurchaseQuantity.Value;
         Guid commandId = GetOrCreatePurchaseCommandId(productId, quantity);
         InventoryResult<ProductPurchaseReceipt> purchase;
         try
@@ -1620,7 +1576,7 @@ public sealed class MainForm : Form
 
         ClearPendingPurchaseCommand();
         ProductPurchaseReceipt receipt = purchase.Value;
-        _clientWelcome.Text = $"Số dư còn lại: {receipt.RemainingBalance:N0} đồng.";
+        _clientPage.WelcomeLabel.Text = $"Số dư còn lại: {receipt.RemainingBalance:N0} đồng.";
         await LoadProductsAsync();
         MessageBox.Show(this,
             $"Mua hàng thành công!\nSản phẩm: {receipt.ProductName}\n" +
