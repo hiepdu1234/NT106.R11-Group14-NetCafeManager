@@ -70,8 +70,7 @@ public sealed class MainForm : Form
     private readonly RecoveryOtpControl _otpPage = new();
     private readonly ResetPasswordControl _resetPage = new();
     private readonly ClientDashboardControl _clientPage = new();
-    private readonly Label _adminWelcome = Hint("");
-    private readonly AdminDashboardControl _adminDashboard;
+    private readonly AdminPageControl _adminPage;
     private Guid _pendingPurchaseCommandId;
     private int _pendingPurchaseProductId;
     private int _pendingPurchaseQuantity;
@@ -94,7 +93,6 @@ public sealed class MainForm : Form
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     
-    private Button? _adminLogoutButton;
     
     private bool _busy;
     private RecoveryStage _recoveryStage;
@@ -111,12 +109,12 @@ public sealed class MainForm : Form
         BackColor = Theme.Background;
 
         _errors.ContainerControl = this;
-        _adminDashboard = new AdminDashboardControl(
+        _adminPage = new AdminPageControl(new AdminDashboardControl(
             SendAdminAsync,
             (message, error) => SetStatus(
                 message,
                 error: error,
-                success: !error));
+                success: !error)));
         _errors.BlinkStyle = ErrorBlinkStyle.NeverBlink;
         FormClosing += async (_, e) =>
         {
@@ -383,14 +381,9 @@ public sealed class MainForm : Form
         _buttons.AddRange(new[] { _clientPage.PurchaseButton, _clientPage.RefreshProductsButton, _clientPage.LogoutButton });
         RegisterPage("client-dashboard", _clientPage);
 
-        TableLayoutPanel adminDashboard = NewPage(
-            "QUẢN TRỊ MÁY CHỦ", "Mọi thao tác quản trị vẫn được Server kiểm tra quyền.");
-        AddItem(adminDashboard, _adminWelcome);
-        AddItem(adminDashboard, _adminDashboard);
-        _adminLogoutButton = NewButton("Đăng xuất", isPrimary: true);
-        _adminLogoutButton.Click += async (_, _) => await ExecuteAsync(EndSessionAsync);
-        AddItem(adminDashboard, _adminLogoutButton);
-        RegisterPage("admin-dashboard", adminDashboard);
+        _adminPage.LogoutRequested += async (_, _) => await ExecuteAsync(EndSessionAsync);
+        _buttons.Add(_adminPage.LogoutButton);
+        RegisterPage("admin-dashboard", _adminPage);
 
         // Forgot Password - Giai đoạn 2.5
 
@@ -480,7 +473,7 @@ public sealed class MainForm : Form
             "machine" => _machinePage.HandshakeButton,
             "login" => _loginPage.LoginButton,
             "client-dashboard" => _clientPage.LogoutButton,
-            "admin-dashboard" => _adminLogoutButton,
+            "admin-dashboard" => _adminPage.LogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
             "otp" => _otpPage.VerifyOtpButton,
             "reset" => _resetPage.ResetButton,
@@ -527,8 +520,8 @@ public sealed class MainForm : Form
                                    _recoveryStage == RecoveryStage.OtpVerified;
         if (_clientPage.LogoutButton is not null)
             _clientPage.LogoutButton.Enabled = !_busy && connected && _authenticated;
-        if (_adminLogoutButton is not null)
-            _adminLogoutButton.Enabled = !_busy && connected && _authenticated;
+        if (_adminPage.LogoutButton is not null)
+            _adminPage.LogoutButton.Enabled = !_busy && connected && _authenticated;
         if (_loginPage.MachineSetupButton is not null)
             _loginPage.MachineSetupButton.Enabled = !_busy && !_authenticated &&
                                    _connectionState is not ConnectionState.Reconnecting and
@@ -912,8 +905,8 @@ public sealed class MainForm : Form
 
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
+        _adminPage.WelcomeLabel.Text = string.Empty;
+        _adminPage.Dashboard.Clear();
         ShowPage("login");
         _remoteLocked = command.CommandType == RemoteCommandTypes.LockComputer;
         UpdateButtonStates();
@@ -1194,8 +1187,8 @@ public sealed class MainForm : Form
         _balanceWarningShown = false;
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
+        _adminPage.WelcomeLabel.Text = string.Empty;
+        _adminPage.Dashboard.Clear();
         _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
         if (updateConnectionState)
         {
@@ -1398,8 +1391,8 @@ public sealed class MainForm : Form
         _authenticated = false;
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
-        _adminWelcome.Text = string.Empty;
-        _adminDashboard.Clear();
+        _adminPage.WelcomeLabel.Text = string.Empty;
+        _adminPage.Dashboard.Clear();
         ShowPage("login");
         UpdateButtonStates();
         SetStatus("Đã kết thúc phiên và đăng xuất.", success: true);
@@ -1497,9 +1490,9 @@ public sealed class MainForm : Form
             }
             else
             {
-                _adminWelcome.Text =
+                _adminPage.WelcomeLabel.Text =
                     $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
-                await _adminDashboard.InitializeAsync(timeout.Token);
+                await _adminPage.Dashboard.InitializeAsync(timeout.Token);
             }
             _authenticated = true;
             ShowPage(result.User.Role == UserRole.Client

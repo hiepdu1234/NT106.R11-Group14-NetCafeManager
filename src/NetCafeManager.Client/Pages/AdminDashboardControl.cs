@@ -7,7 +7,7 @@ using NetCafeManager.Shared.Invoices;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
-namespace NetCafeManager.Client;
+namespace NetCafeManager.Client.Pages;
 
 internal sealed class AdminDashboardControl : UserControl
 {
