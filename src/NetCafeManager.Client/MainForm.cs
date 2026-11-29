@@ -68,8 +68,7 @@ public sealed class MainForm : Form
 
     private readonly LoginControl _loginPage = new();
     private readonly RecoveryOtpControl _otpPage = new();
-    private readonly TextBox _newPassword = NewTextBox("Mật khẩu mới", isPassword: true);
-    private readonly TextBox _confirmPassword = NewTextBox("Xác nhận mật khẩu mới", isPassword: true);
+    private readonly ResetPasswordControl _resetPage = new();
     private readonly Label _clientWelcome = Hint("");
     private readonly Label _clientSession = Hint("");
     private readonly Label _adminWelcome = Hint("");
@@ -119,11 +118,9 @@ public sealed class MainForm : Form
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     
-    private Button? _resetButton;
     private Button? _clientLogoutButton;
     private Button? _adminLogoutButton;
     
-    private CheckBox? _showNewPasswords;
     private bool _busy;
     private RecoveryStage _recoveryStage;
     private string _currentPage = "";
@@ -250,8 +247,6 @@ public sealed class MainForm : Form
             }
         };
 
-        _newPassword.MaxLength = 64;
-        _confirmPassword.MaxLength = 64;
         _machinePage.MachineNameInput.MaxLength = 50;
         _machinePage.MachineKeyInput.MaxLength = 512;
         _machinePage.ServerHostInput.MaxLength = 253;
@@ -477,36 +472,12 @@ public sealed class MainForm : Form
         _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.PreviewResetButton, _otpPage.BackButton });
         RegisterPage("otp", _otpPage);
 
-        // Man hinh 4: Dat lai mat khau.
-        TableLayoutPanel reset = NewPage(
-            "ĐẶT MẬT KHẨU MỚI", "Mật khẩu mới phải có từ 8 đến 64 ký tự.");
-        AddItem(reset, Hint("Chỉ được gửi yêu cầu sau khi Server xác minh OTP."));
-        AddField(reset, "Mật khẩu mới", _newPassword);
-        AddField(reset, "Nhập lại mật khẩu mới", _confirmPassword);
-        _showNewPasswords = NewCheckBox("Hiện mật khẩu");
-        _showNewPasswords.CheckedChanged += (_, _) =>
-        {
-            bool hide = !_showNewPasswords.Checked;
-            _newPassword.UseSystemPasswordChar = hide;
-            _confirmPassword.UseSystemPasswordChar = hide;
-        };
-        AddItem(reset, _showNewPasswords);
-        _resetButton = NewButton("Đặt lại mật khẩu", isPrimary: true);
-        _resetButton.Click += async (_, _) => await ExecuteAsync(ResetPasswordAsync);
-        AddItem(reset, _resetButton);
-        AddBackButton(reset, "otp");
-        RegisterPage("reset", reset);
+        // Reset Password
+        _resetPage.ResetRequested += async (_, _) => await ExecuteAsync(ResetPasswordAsync);
+        _resetPage.BackRequested += (_, _) => ShowPage("otp");
+        _buttons.AddRange(new[] { _resetPage.ResetButton, _resetPage.BackButton });
+        RegisterPage("reset", _resetPage);
     }
-
-
-
-
-
-
-
-
-
-
 
     private Button NewButton(
     string text, bool isPrimary = false)
@@ -516,13 +487,6 @@ public sealed class MainForm : Form
         _buttons.Add(button);
 
         return button;
-    }
-
-    private void AddBackButton(TableLayoutPanel page, string destination)
-    {
-        Button back = NewButton("Quay lại");
-        back.Click += (_, _) => ShowPage(destination);
-        AddItem(page, back);
     }
 
     private void RegisterPage(string key, Control page)
@@ -538,8 +502,8 @@ public sealed class MainForm : Form
             _loginPage.PasswordInput.Clear();
         if (_currentPage == "reset" && key != "reset")
         {
-            _newPassword.Clear();
-            _confirmPassword.Clear();
+            _resetPage.NewPasswordInput.Clear();
+            _resetPage.ConfirmPasswordInput.Clear();
         }
         if (_currentPage == "otp" && key != "otp" && key != "reset")
             _otpPage.OtpInput.Clear();
@@ -563,7 +527,7 @@ public sealed class MainForm : Form
             "admin-dashboard" => _adminLogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
             "otp" => _otpPage.VerifyOtpButton,
-            "reset" => _resetButton,
+            "reset" => _resetPage.ResetButton,
             _ => null
         };
         UpdateButtonStates();
@@ -576,7 +540,7 @@ public sealed class MainForm : Form
                 "login" => _loginPage.UsernameInput,
                 "forgot" => _forgotPage.IdentifierInput,
                 "otp" => _otpPage.OtpInput,
-                "reset" => _newPassword,
+                "reset" => _resetPage.NewPasswordInput,
                 _ => _pageHost
             };
             focus.Focus();
@@ -602,8 +566,8 @@ public sealed class MainForm : Form
         if (_otpPage.VerifyOtpButton is not null)
             _otpPage.VerifyOtpButton.Enabled = !_busy && !reconnecting &&
                                        _recoveryStage == RecoveryStage.OtpRequested;
-        if (_resetButton is not null)
-            _resetButton.Enabled = !_busy && !reconnecting &&
+        if (_resetPage.ResetButton is not null)
+            _resetPage.ResetButton.Enabled = !_busy && !reconnecting &&
                                    _recoveryStage == RecoveryStage.OtpVerified;
         if (_clientLogoutButton is not null)
             _clientLogoutButton.Enabled = !_busy && connected && _authenticated;
@@ -653,8 +617,8 @@ public sealed class MainForm : Form
     {
         _recoveryStage = RecoveryStage.None;
         _otpPage.OtpInput.Clear();
-        _newPassword.Clear();
-        _confirmPassword.Clear();
+        _resetPage.NewPasswordInput.Clear();
+        _resetPage.ConfirmPasswordInput.Clear();
         UpdateButtonStates();
     }
 
@@ -1755,22 +1719,22 @@ public sealed class MainForm : Form
             SetStatus("Bạn cần xác minh OTP thành công trước khi đặt lại mật khẩu.", error: true);
             return;
         }
-        if (!Require(_newPassword, "Vui lòng nhập mật khẩu mới.")) return;
-        if (!Require(_confirmPassword, "Vui lòng xác nhận mật khẩu mới.")) return;
-        if (_newPassword.Text.Length is < 8 or > 64)
+        if (!Require(_resetPage.NewPasswordInput, "Vui lòng nhập mật khẩu mới.")) return;
+        if (!Require(_resetPage.ConfirmPasswordInput, "Vui lòng xác nhận mật khẩu mới.")) return;
+        if (_resetPage.NewPasswordInput.Text.Length is < 8 or > 64)
         {
-            _errors.SetError(_newPassword, "Mật khẩu phải có 8 đến 64 ký tự.");
+            _errors.SetError(_resetPage.NewPasswordInput, "Mật khẩu phải có 8 đến 64 ký tự.");
             SetStatus("Mật khẩu mới phải có từ 8 đến 64 ký tự.", error: true);
             return;
         }
-        if (_newPassword.Text != _confirmPassword.Text)
+        if (_resetPage.NewPasswordInput.Text != _resetPage.ConfirmPasswordInput.Text)
         {
-            _errors.SetError(_confirmPassword, "Hai mật khẩu không giống nhau.");
+            _errors.SetError(_resetPage.ConfirmPasswordInput, "Hai mật khẩu không giống nhau.");
             SetStatus("Hai mật khẩu mới không trùng nhau.", error: true);
             return;
         }
 
-        string password = _newPassword.Text;
+        string password = _resetPage.NewPasswordInput.Text;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -1796,8 +1760,8 @@ public sealed class MainForm : Form
         }
         finally
         {
-            _newPassword.Clear();
-            _confirmPassword.Clear();
+            _resetPage.NewPasswordInput.Clear();
+            _resetPage.ConfirmPasswordInput.Clear();
         }
     }
 }
