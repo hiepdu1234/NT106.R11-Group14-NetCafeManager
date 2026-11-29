@@ -229,6 +229,7 @@ internal sealed partial class ClientController
         if (_machinePage.HandshakeButton is not null)
             _machinePage.HandshakeButton.Enabled = !_busy && !_authenticated &&
                                        _connectionState == ConnectionState.Disconnected;
+        _loginPage.RegistrationButton.Enabled = !_busy && CanOpenRegistration;
         if (_loginPage.LoginButton is not null)
             _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
         if (_clientPage.PurchaseButton is not null)
