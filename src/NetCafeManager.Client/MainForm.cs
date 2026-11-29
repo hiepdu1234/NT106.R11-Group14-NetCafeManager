@@ -79,7 +79,7 @@ public sealed class MainForm : Form
     private readonly CancellationTokenSource _applicationLifetime = new();
 
     private Button? _reconnectButton;
-    private TcpClientAgent? _client;
+    private IServerGateway? _client;
     private Task? _reconnectTask;
     private int _reconnectInProgress;
     private int _reconnectRequested;
@@ -658,7 +658,7 @@ public sealed class MainForm : Form
             throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
         }
 
-        var client = new TcpClientAgent();
+        var client = new TcpServerGateway();
         client.HeartbeatFailed += HandleHeartbeatFailure;
         client.BalanceStatusChanged += HandleBalanceStatusChanged;
         client.HeartbeatReceived += HandleHeartbeatReceived;
@@ -711,7 +711,7 @@ public sealed class MainForm : Form
     }
 
     private async Task<NetworkMessage> SendOnClientAsync<T>(
-        TcpClientAgent client,
+        IServerGateway client,
         string type,
         T payload,
         CancellationToken cancellationToken)
@@ -736,7 +736,7 @@ public sealed class MainForm : Form
     }
 
     private async Task<TResponse> SendResultOnClientAsync<TResponse, TPayload>(
-        TcpClientAgent client,
+        IServerGateway client,
         string type,
         TPayload payload,
         CancellationToken cancellationToken)
@@ -759,7 +759,7 @@ public sealed class MainForm : Form
     }
 
     private void HandleHeartbeatReceived(
-        TcpClientAgent source,
+        IServerGateway source,
         MachineHeartbeatAck acknowledgement)
     {
         if (_isClosing || !ReferenceEquals(_client, source) || !IsHandleCreated)
@@ -779,7 +779,7 @@ public sealed class MainForm : Form
     }
 
     private async Task ProcessHeartbeatAcknowledgementAsync(
-        TcpClientAgent source,
+        IServerGateway source,
         MachineHeartbeatAck acknowledgement)
     {
         if (_isClosing || !ReferenceEquals(_client, source))
@@ -818,7 +818,7 @@ public sealed class MainForm : Form
     }
 
     private async Task ExecuteRemoteCommandAsync(
-        TcpClientAgent source,
+        IServerGateway source,
         PendingRemoteCommand command)
     {
         bool succeeded = false;
@@ -923,7 +923,7 @@ public sealed class MainForm : Form
     }
 
     private void HandleHeartbeatFailure(
-        TcpClientAgent failedClient,
+        IServerGateway failedClient,
         Exception exception)
     {
         if (IsDisposed || Disposing || _isClosing ||
@@ -961,7 +961,7 @@ public sealed class MainForm : Form
     }
 
     private void HandleBalanceStatusChanged(
-        TcpClientAgent source,
+        IServerGateway source,
         SessionBalanceStatus status)
     {
         if (_isClosing || !ReferenceEquals(_client, source) || !IsHandleCreated)
@@ -1041,7 +1041,7 @@ public sealed class MainForm : Form
     }
 
     private Task StartReconnectAsync(
-        TcpClientAgent? failedClient,
+        IServerGateway? failedClient,
         bool automatic)
     {
         if (_isClosing || _applicationLifetime.IsCancellationRequested)
@@ -1059,7 +1059,7 @@ public sealed class MainForm : Form
     }
 
     private async Task ReconnectCoreAsync(
-        TcpClientAgent? failedClient,
+        IServerGateway? failedClient,
         bool automatic)
     {
         try
@@ -1163,10 +1163,10 @@ public sealed class MainForm : Form
     }
 
     private async Task<bool> ResetConnectionAsync(
-        TcpClientAgent? expectedClient = null,
+        IServerGateway? expectedClient = null,
         bool updateConnectionState = true)
     {
-        TcpClientAgent? current = _client;
+        IServerGateway? current = _client;
         if (expectedClient is not null && !ReferenceEquals(current, expectedClient))
         {
             return false;
@@ -1241,7 +1241,7 @@ public sealed class MainForm : Form
             throw new InvalidOperationException("Khóa máy phải chứa ít nhất 32 byte.");
         }
 
-        var client = new TcpClientAgent();
+        var client = new TcpServerGateway();
         client.HeartbeatFailed += HandleHeartbeatFailure;
         client.BalanceStatusChanged += HandleBalanceStatusChanged;
         client.HeartbeatReceived += HandleHeartbeatReceived;
