@@ -89,10 +89,62 @@ internal sealed partial class ClientController
         _ => ConnectionDisplayState.ConnectionFailed
     };
 
+    // A new instance for each transport lifecycle; never reuse a disposed gateway.
+    private IServerGateway CreateGateway()
+    {
+        IServerGateway client = _gatewayFactory();
+        client.StateChanged += HandleGatewayStateChanged;
+        client.HeartbeatFailed += HandleHeartbeatFailure;
+        client.BalanceStatusChanged += HandleBalanceStatusChanged;
+        client.HeartbeatReceived += HandleHeartbeatReceived;
+        return client;
+    }
+
+    private async Task ReleaseGatewayAsync(IServerGateway client)
+    {
+        client.StateChanged -= HandleGatewayStateChanged;
+        client.HeartbeatFailed -= HandleHeartbeatFailure;
+        client.BalanceStatusChanged -= HandleBalanceStatusChanged;
+        client.HeartbeatReceived -= HandleHeartbeatReceived;
+        await client.DisconnectAsync();
+    }
+
+    private ServerConnectionOptions ReadConnectionOptions(string host) => new(
+        host, ReadServerPort(), _machinePage.MachineNameInput.Text.Trim(),
+        _machinePage.UseTlsInput.Checked, _machinePage.ServerCertificateInput.Text);
+
+    private void HandleGatewayStateChanged(object? sender, ConnectionStateChangedEventArgs args)
+    {
+        if (sender is not IServerGateway source || _isClosing ||
+            _view.IsDisposed || !_view.IsHandleCreated) return;
+
+        // Gateway state is transport state, not machine authentication state.
+        // Existing controller handshake/reconnect paths own navigation and recovery.
+        void Apply()
+        {
+            if (_isClosing || _view.IsDisposed || !ReferenceEquals(_client, source) ||
+                source.State != args.State) return;
+            if (args.State == ConnectionState.Disconnected && _machineVerified &&
+                _connectionState == ConnectionState.Connected)
+            {
+                DisplayConnection(ConnectionDisplayState.Lost);
+                UpdateButtonStates();
+            }
+        }
+        try
+        {
+            if (_view.InvokeRequired) _view.BeginInvoke((Action)Apply);
+            else Apply();
+        }
+        catch (InvalidOperationException) { /* Form is closing. */ }
+    }
+
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)
     {
         if (_client is not null)
         {
+            if (_client.State != ConnectionState.Connected)
+                throw new IOException("Gateway chưa kết nối hoặc đã mất kết nối.");
             return;
         }
 
@@ -102,20 +154,12 @@ internal sealed partial class ClientController
             throw new InvalidOperationException("Vui lòng nhập địa chỉ Server.");
         }
 
-        var client = new TcpServerGateway();
-        client.HeartbeatFailed += HandleHeartbeatFailure;
-        client.BalanceStatusChanged += HandleBalanceStatusChanged;
-        client.HeartbeatReceived += HandleHeartbeatReceived;
+        IServerGateway client = CreateGateway();
         _client = client;
         DisplayConnection(ConnectionDisplayState.Connecting);
         try
         {
-            await client.ConnectAsync(
-                host,
-                ReadServerPort(),
-                cancellationToken,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
+            await client.ConnectAsync(ReadConnectionOptions(host), cancellationToken);
             if (ReferenceEquals(_client, client)) DisplayConnection(ConnectionDisplayState.Connected);
         }
         catch (Exception ex)
@@ -125,18 +169,13 @@ internal sealed partial class ClientController
                 _client = null;
                 DisplayConnection(DescribeConnectionFailure(ex));
             }
-            client.HeartbeatFailed -= HandleHeartbeatFailure;
-            client.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            client.HeartbeatReceived -= HandleHeartbeatReceived;
-            await client.DisposeAsync();
+            await ReleaseGatewayAsync(client);
             throw;
         }
     }
 
-    private async Task<NetworkMessage> SendAsync<T>(
-        string type,
-        T payload,
-        CancellationToken cancellationToken)
+    private async Task<IServerGateway> GetGatewayForRequestAsync(
+        string type, CancellationToken cancellationToken)
     {
         bool isPasswordRecovery = type is
             NetworkMessageTypes.AuthForgotPassword or
@@ -144,67 +183,36 @@ internal sealed partial class ClientController
             NetworkMessageTypes.AuthResetPassword;
 
         if (!isPasswordRecovery &&
-            (_connectionState != ConnectionState.Connected ||
-             !_machineVerified ||
-             _client is null))
-        {
+            (_connectionState != ConnectionState.Connected || !_machineVerified || _client is null))
             throw new InvalidOperationException(
                 "Client chưa xác thực kết nối với Server. Hãy kết nối lại và xác thực máy.");
-        }
 
         await EnsureConnectedAsync(cancellationToken);
         SetStatus("Đang gửi yêu cầu tới Server...");
-        return await SendOnClientAsync(_client!, type, payload, cancellationToken);
+        return _client ?? throw new IOException("Kết nối đã bị đóng.");
     }
 
-    private async Task<NetworkMessage> SendOnClientAsync<T>(
-        IServerGateway client,
-        string type,
-        T payload,
-        CancellationToken cancellationToken)
+    private async Task<JsonElement> SendAsync<T>(
+        string type, T payload, CancellationToken cancellationToken)
     {
-        var request = new NetworkMessage(
-            Guid.NewGuid().ToString("N"),
-            type,
-            _machinePage.MachineNameInput.Text.Trim(),
-            null,
-            JsonSerializer.SerializeToElement(payload, JsonOptions));
-        NetworkMessage response = await client.SendRequestAsync(request, cancellationToken);
-        string? error = ReadError(response);
-        if (error is not null)
-        {
-            if (type is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
-                throw new MachineHandshakeRejectedException();
-            throw new InvalidOperationException(error);
-        }
-        if (response.Type != NetworkMessageTypes.CommandResult)
-        {
-            throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
-        }
-        return response;
+        IServerGateway client = await GetGatewayForRequestAsync(type, cancellationToken);
+        return await SendOnClientAsync(client, type, payload, cancellationToken);
     }
 
-    private async Task<TResponse> SendResultOnClientAsync<TResponse, TPayload>(
-        IServerGateway client,
-        string type,
-        TPayload payload,
-        CancellationToken cancellationToken)
-        where TResponse : class
-    {
-        NetworkMessage response = await SendOnClientAsync(
-            client, type, payload, cancellationToken);
-        return response.Data.Deserialize<TResponse>(JsonOptions)
-               ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
-    }
+    private Task<JsonElement> SendOnClientAsync<T>(
+        IServerGateway client, string type, T payload, CancellationToken cancellationToken) =>
+        client.SendAsync<T, JsonElement>(type, payload, cancellationToken);
+
+    private Task<TResponse> SendResultOnClientAsync<TResponse, TPayload>(
+        IServerGateway client, string type, TPayload payload, CancellationToken cancellationToken)
+        where TResponse : class =>
+        client.SendAsync<TPayload, TResponse>(type, payload, cancellationToken);
 
     private async Task<T> SendResultAsync<T>(
-        string type,
-        object payload,
-        CancellationToken cancellationToken) where T : class
+        string type, object payload, CancellationToken cancellationToken) where T : class
     {
-        NetworkMessage response = await SendAsync(type, payload, cancellationToken);
-        return response.Data.Deserialize<T>(JsonOptions)
-               ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
+        IServerGateway client = await GetGatewayForRequestAsync(type, cancellationToken);
+        return await client.SendAsync<object, T>(type, payload, cancellationToken);
     }
 
     private void HandleHeartbeatReceived(
@@ -424,10 +432,7 @@ internal sealed partial class ClientController
         _client = null;
         if (current is not null)
         {
-            current.HeartbeatFailed -= HandleHeartbeatFailure;
-            current.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            current.HeartbeatReceived -= HandleHeartbeatReceived;
-            await current.DisposeAsync();
+            await ReleaseGatewayAsync(current);
         }
 
         _activeSession = null;
@@ -458,6 +463,8 @@ internal sealed partial class ClientController
             throw new InvalidOperationException(
                 "Hãy kết nối và xác thực máy trạm với Server trước khi đăng nhập.");
         }
+        if (_client.State != ConnectionState.Connected)
+            throw new IOException("Gateway đã mất kết nối.");
     }
 
     private async Task<VerifiedMachine> ConnectAndHandshakeAsync(
@@ -489,20 +496,14 @@ internal sealed partial class ClientController
             throw new InvalidOperationException("Khóa máy phải chứa ít nhất 32 byte.");
         }
 
-        var client = new TcpServerGateway();
-        client.HeartbeatFailed += HandleHeartbeatFailure;
-        client.BalanceStatusChanged += HandleBalanceStatusChanged;
-        client.HeartbeatReceived += HandleHeartbeatReceived;
+        IServerGateway client;
+        try { client = CreateGateway(); }
+        catch { CryptographicOperations.ZeroMemory(machineKey); throw; }
         _client = client;
 
         try
         {
-            await client.ConnectAsync(
-                host,
-                ReadServerPort(),
-                cancellationToken,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
+            await client.ConnectAsync(ReadConnectionOptions(host), cancellationToken);
 
             DisplayConnection(ConnectionDisplayState.AuthenticatingMachine);
             SessionResult<MachineHandshakeChallenge> challenge =
@@ -537,15 +538,18 @@ internal sealed partial class ClientController
             _activeSession = null;
             client.StartHeartbeat(completed.Value.MachineName);
             _machinePage.MachineStatusLabel.Text = $"Đã xác thực: {completed.Value.MachineName}";
-            _settings = DesktopSettings.Create(
-                _machinePage.ServerHostInput.Text,
-                ReadServerPort(),
-                SelectedMode(),
-                completed.Value.MachineName,
-                _machinePage.MachineKeyInput.Text,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
-            _settings.Save();
+            if (_mock is null)
+            {
+                _settings = DesktopSettings.Create(
+                    _machinePage.ServerHostInput.Text,
+                    ReadServerPort(),
+                    SelectedMode(),
+                    completed.Value.MachineName,
+                    _machinePage.MachineKeyInput.Text,
+                    _machinePage.UseTlsInput.Checked,
+                    _machinePage.ServerCertificateInput.Text);
+                _settings.Save();
+            }
             UpdateDeviceBadge();
             return completed.Value;
         }
@@ -555,10 +559,7 @@ internal sealed partial class ClientController
             {
                 _client = null;
             }
-            client.HeartbeatFailed -= HandleHeartbeatFailure;
-            client.BalanceStatusChanged -= HandleBalanceStatusChanged;
-            client.HeartbeatReceived -= HandleHeartbeatReceived;
-            await client.DisposeAsync();
+            await ReleaseGatewayAsync(client);
             _machineVerified = false;
             throw;
         }
@@ -616,20 +617,4 @@ internal sealed partial class ClientController
         }
     }
 
-    private static string? ReadError(NetworkMessage response)
-    {
-        if (response.Type != "ERROR") return null;
-        string code = "UNKNOWN";
-        string message = "Server đã từ chối yêu cầu.";
-        if (response.Data.ValueKind == JsonValueKind.Object)
-        {
-            if (response.Data.TryGetProperty("code", out JsonElement codeElement))
-                code = codeElement.ToString();
-            if (response.Data.TryGetProperty("message", out JsonElement messageElement))
-                message = messageElement.ToString();
-        }
-        return code == "E001"
-            ? "Server chưa triển khai lệnh này (E001)."
-            : $"{message} ({code})";
-    }
 }

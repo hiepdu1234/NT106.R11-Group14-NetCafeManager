@@ -19,10 +19,8 @@ internal sealed partial class ClientController
 {
     private enum RecoveryStage { None, OtpRequested, OtpVerified }
 
-    private static readonly JsonSerializerOptions JsonOptions =
-        new(JsonSerializerDefaults.Web);
-
-    private DesktopSettings _settings = DesktopSettings.Load();
+    private DesktopSettings _settings;
+    private readonly MockScenario? _mock;
     private Guid _pendingPurchaseCommandId;
     private int _pendingPurchaseProductId;
     private int _pendingPurchaseQuantity;
@@ -47,6 +45,7 @@ internal sealed partial class ClientController
     private bool _busy;
     private RecoveryStage _recoveryStage;
     private readonly MainForm _view;
+    private readonly Func<IServerGateway> _gatewayFactory;
     private MachineSetupControl _machinePage => _view.MachinePage;
     private ForgotPasswordControl _forgotPage => _view.ForgotPage;
     private LoginControl _loginPage => _view.LoginPage;
@@ -58,10 +57,16 @@ internal sealed partial class ClientController
     private Button? _reconnectButton => _view.ReconnectButton;
     private ErrorProvider _errors => _view.Errors;
 
-    internal ClientController(MainForm view) => _view = view;
+    internal ClientController(MainForm view, Func<IServerGateway> gatewayFactory, MockScenario? mock = null)
+    {
+        _view = view;
+        _mock = mock;
+        _settings = mock is null ? DesktopSettings.Load() : DesktopSettings.Default with { MachineName = "MOCK-PC" };
+        _gatewayFactory = gatewayFactory ?? throw new ArgumentNullException(nameof(gatewayFactory));
+    }
 
     internal bool CanOpenLogin =>
-        _machineVerified && _client is not null &&
+        _machineVerified && _client?.State == ConnectionState.Connected &&
         _connectionState == ConnectionState.Connected;
 
     internal void Initialize()
@@ -72,7 +77,7 @@ internal sealed partial class ClientController
         _machinePage.ServerCertificateInput.Text =
             _settings.ServerCertificateSha256 ?? string.Empty;
         _machinePage.MachineNameInput.Text = _settings.MachineName;
-        _machinePage.MachineKeyInput.Text = _settings.TryUnprotectMachineKey() ?? string.Empty;
+        _machinePage.MachineKeyInput.Text = _mock?.KeyBase64 ?? _settings.TryUnprotectMachineKey() ?? string.Empty;
         _machinePage.DeviceModeInput.Items.AddRange([
             WorkstationMode.Client,
             WorkstationMode.Administration
@@ -193,7 +198,7 @@ internal sealed partial class ClientController
         }
 
         bool connected = _connectionState == ConnectionState.Connected &&
-                         _client is not null &&
+                         _client?.State == ConnectionState.Connected &&
                          _machineVerified;
         bool reconnecting = _connectionState is ConnectionState.Reconnecting or
             ConnectionState.Connecting;

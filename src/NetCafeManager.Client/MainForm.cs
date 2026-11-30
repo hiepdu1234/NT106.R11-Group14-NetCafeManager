@@ -65,6 +65,7 @@ public sealed class MainForm : Form
     private Button? _reconnectButton;
     private string _currentPage = "";
     private readonly ClientController _controller;
+    private readonly bool _mockMode;
 
     internal MachineSetupControl MachinePage => _machinePage;
     internal ForgotPasswordControl ForgotPage => _forgotPage;
@@ -79,9 +80,14 @@ public sealed class MainForm : Form
     internal Button? ReconnectButton => _reconnectButton;
     internal ErrorProvider Errors => _errors;
 
-    public MainForm()
+    public MainForm() : this(() => new TcpServerGateway())
     {
-        Text = "NetCafeManager | Đăng nhập";
+    }
+
+    internal MainForm(Func<IServerGateway> gatewayFactory, MockScenario? mock = null)
+    {
+        _mockMode = mock is not null;
+        Text = _mockMode ? $"NetCafeManager | MOCK – {mock!.Name} (không kết nối thật)" : "NetCafeManager | Đăng nhập";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Font;
         MinimumSize = new Size(1050, 680);
@@ -91,7 +97,7 @@ public sealed class MainForm : Form
 
         _errors.ContainerControl = this;
         _errors.BlinkStyle = ErrorBlinkStyle.NeverBlink;
-        _controller = new ClientController(this);
+        _controller = new ClientController(this, gatewayFactory, mock);
         _adminPage = new AdminPageControl(new AdminDashboardControl(
             _controller.SendAdminAsync,
             (message, error) => SetStatus(message, error: error, success: !error)));
@@ -137,7 +143,7 @@ public sealed class MainForm : Form
 
         var brand = new Label
         {
-            Text = "NETCAFE MANAGER",
+            Text = _mockMode ? "NETCAFE MANAGER | MOCK" : "NETCAFE MANAGER",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.BottomLeft,
             Font = new Font("Segoe UI", 19, FontStyle.Bold),
@@ -146,7 +152,7 @@ public sealed class MainForm : Form
         };
         var subtitle = new Label
         {
-            Text = "Đăng nhập chung cho khách hàng và quản trị viên",
+            Text = _mockMode ? "Chỉ dùng dữ liệu thử nghiệm – không có Server thật" : "Đăng nhập chung cho khách hàng và quản trị viên",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.FromArgb(203, 213, 225),

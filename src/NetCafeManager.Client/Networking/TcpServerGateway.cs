@@ -1,11 +1,25 @@
+using System.Text.Json;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Client.Networking;
 
+// One gateway instance owns one transport. Reconnect uses a fresh instance,
+// matching the current controller's lifecycle.
 internal sealed class TcpServerGateway : IServerGateway
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TcpClientAgent _agent = new();
+    private int _state = (int)ConnectionState.Disconnected;
+    private int _connectStarted;
+    private string? _machineName;
+
+    public ConnectionState State => (ConnectionState)Volatile.Read(ref _state);
+    public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
+    // Reserved for protocol support in phase 7. The current transport reads replies only.
+#pragma warning disable CS0067
+    public event EventHandler<ServerPushMessageEventArgs>? PushReceived;
+#pragma warning restore CS0067
     public event Action<IServerGateway, Exception>? HeartbeatFailed;
     public event Action<IServerGateway, SessionBalanceStatus>? BalanceStatusChanged;
     public event Action<IServerGateway, MachineHeartbeatAck>? HeartbeatReceived;
@@ -17,21 +31,122 @@ internal sealed class TcpServerGateway : IServerGateway
         _agent.HeartbeatReceived += OnHeartbeatReceived;
     }
 
-    private void OnHeartbeatFailed(TcpClientAgent source, Exception error) => HeartbeatFailed?.Invoke(this, error);
+    private void SetState(ConnectionState state)
+    {
+        var previous = (ConnectionState)Interlocked.Exchange(ref _state, (int)state);
+        if (previous == state) return;
+        var handlers = StateChanged;
+        if (handlers is null) return;
+        var args = new ConnectionStateChangedEventArgs(previous, state);
+        foreach (EventHandler<ConnectionStateChangedEventArgs> handler in handlers.GetInvocationList())
+        {
+            try { handler(this, args); }
+            catch (Exception) { /* Observer failures must not change transport behavior. */ }
+        }
+    }
+
+    private void OnHeartbeatFailed(TcpClientAgent source, Exception error)
+    {
+        SetState(ConnectionState.Disconnected);
+        HeartbeatFailed?.Invoke(this, error);
+    }
     private void OnBalanceStatusChanged(TcpClientAgent source, SessionBalanceStatus status) => BalanceStatusChanged?.Invoke(this, status);
     private void OnHeartbeatReceived(TcpClientAgent source, MachineHeartbeatAck ack) => HeartbeatReceived?.Invoke(this, ack);
 
+    public Task ConnectAsync(ServerConnectionOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return ConnectCoreAsync(options.ServerHost, options.Port, options.MachineName.Trim(),
+            cancellationToken, options.UseTls, options.ExpectedCertificateSha256);
+    }
+
     public Task ConnectAsync(string serverIp, int port, CancellationToken cancellationToken = default,
         bool useTls = false, string? expectedCertificateSha256 = null) =>
-        _agent.ConnectAsync(serverIp, port, cancellationToken, useTls, expectedCertificateSha256);
-    public Task<NetworkMessage> SendRequestAsync(NetworkMessage request, CancellationToken cancellationToken = default) =>
-        _agent.SendRequestAsync(request, cancellationToken);
+        ConnectCoreAsync(serverIp, port, null, cancellationToken, useTls, expectedCertificateSha256);
+
+    private async Task ConnectCoreAsync(string host, int port, string? machineName,
+        CancellationToken cancellationToken, bool useTls, string? expectedCertificateSha256)
+    {
+        ObjectDisposedException.ThrowIf(_agent.IsDisposed, this);
+        if (Interlocked.CompareExchange(ref _connectStarted, 1, 0) != 0)
+            throw new InvalidOperationException("Gateway đã được sử dụng. Hãy tạo Gateway mới.");
+        _machineName = machineName;
+        SetState(ConnectionState.Connecting);
+        try
+        {
+            await _agent.ConnectAsync(host, port, cancellationToken, useTls, expectedCertificateSha256)
+                .ConfigureAwait(false);
+            ObjectDisposedException.ThrowIf(_agent.IsDisposed, this);
+            SetState(ConnectionState.Connected);
+        }
+        catch
+        {
+            SetState(ConnectionState.Disconnected);
+            throw;
+        }
+    }
+
+    public async Task<NetworkMessage> SendRequestAsync(NetworkMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _agent.SendRequestAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (_agent.HasTransportFailed || _agent.IsDisposed)
+                SetState(ConnectionState.Disconnected);
+            throw;
+        }
+    }
+
+    public async Task<TResponse> SendAsync<TRequest, TResponse>(string messageType, TRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageType);
+        string machineName = _machineName ?? throw new InvalidOperationException(
+            "Hãy kết nối bằng ServerConnectionOptions trước khi gửi yêu cầu kiểu mới.");
+        var envelope = new NetworkMessage(Guid.NewGuid().ToString("N"), messageType,
+            machineName, null, JsonSerializer.SerializeToElement(request, JsonOptions));
+        NetworkMessage response = await SendRequestAsync(envelope, cancellationToken).ConfigureAwait(false);
+        if (response.Type == NetworkMessageTypes.Error)
+        {
+            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
+                throw new MachineHandshakeRejectedException();
+            throw new InvalidOperationException(ReadError(response));
+        }
+        if (response.Type != NetworkMessageTypes.CommandResult)
+            throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
+        // Preserve the response payload for the Admin UI without exposing the TCP envelope.
+        if (typeof(TResponse) == typeof(JsonElement))
+            return (TResponse)(object)response.Data.Clone();
+        TResponse? value = response.Data.Deserialize<TResponse>(JsonOptions);
+        return value is null ? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.") : value;
+    }
+
+    private static string ReadError(NetworkMessage response)
+    {
+        string code = "UNKNOWN";
+        string message = "Server đã từ chối yêu cầu.";
+        if (response.Data.ValueKind == JsonValueKind.Object)
+        {
+            if (response.Data.TryGetProperty("code", out JsonElement codeElement))
+                code = codeElement.ToString();
+            if (response.Data.TryGetProperty("message", out JsonElement messageElement))
+                message = messageElement.ToString();
+        }
+        return code == "E001" ? "Server chưa triển khai lệnh này (E001)." : $"{message} ({code})";
+    }
+
     public void StartHeartbeat(string machineName) => _agent.StartHeartbeat(machineName);
+    public Task DisconnectAsync() => DisposeAsync().AsTask();
     public async ValueTask DisposeAsync()
     {
         _agent.HeartbeatFailed -= OnHeartbeatFailed;
         _agent.BalanceStatusChanged -= OnBalanceStatusChanged;
         _agent.HeartbeatReceived -= OnHeartbeatReceived;
-        await _agent.DisposeAsync();
+        try { await _agent.DisposeAsync().ConfigureAwait(false); }
+        finally { SetState(ConnectionState.Disconnected); }
     }
 }
