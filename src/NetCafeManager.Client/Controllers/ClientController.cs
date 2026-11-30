@@ -131,6 +131,7 @@ internal sealed partial class ClientController
         // Neu nguoi dung sua tai khoan trong khi dang khoi phuc,
         // phai xac minh OTP lai; khong giu trang thai cu.
         _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
+        RegistrationOtpPage.ClockTick += (_, _) => RefreshRegistrationOtpUi();
 
     }
 
@@ -230,6 +231,8 @@ internal sealed partial class ClientController
             _machinePage.HandshakeButton.Enabled = !_busy && !_authenticated &&
                                        _connectionState == ConnectionState.Disconnected;
         _loginPage.RegistrationButton.Enabled = !_busy && CanOpenRegistration;
+        // Apply OTP-specific restrictions after the general button loop.
+        RefreshRegistrationOtpUi();
         if (_loginPage.LoginButton is not null)
             _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
         if (_clientPage.PurchaseButton is not null)
