@@ -131,6 +131,7 @@ internal sealed partial class ClientController
         // Neu nguoi dung sua tai khoan trong khi dang khoi phuc,
         // phai xac minh OTP lai; khong giu trang thai cu.
         _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
+        RegistrationOtpPage.ClockTick += (_, _) => RefreshRegistrationOtpUi();
 
     }
 
@@ -230,6 +231,8 @@ internal sealed partial class ClientController
             _machinePage.HandshakeButton.Enabled = !_busy && !_authenticated &&
                                        _connectionState == ConnectionState.Disconnected;
         _loginPage.RegistrationButton.Enabled = !_busy && CanOpenRegistration;
+        // Apply OTP-specific restrictions after the general button loop.
+        RefreshRegistrationOtpUi();
         if (_loginPage.LoginButton is not null)
             _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
         if (_clientPage.PurchaseButton is not null)
@@ -273,6 +276,14 @@ internal sealed partial class ClientController
         {
             SetStatus("Phản hồi từ Server không đúng định dạng giao thức.", error: true);
             await HandleNetworkFailureAsync();
+        }
+        catch (ServerCertificateRejectedException)
+        {
+            SetStatus("Chứng thư TLS không hợp lệ. Kiểm tra chứng thư và dấu vân tay SHA-256 do nhóm cấp; không tắt xác minh TLS.", error: true);
+        }
+        catch (System.Security.Authentication.AuthenticationException)
+        {
+            SetStatus("Không thể thiết lập TLS. Kiểm tra cấu hình Server và chứng thư.", error: true);
         }
         catch (InvalidOperationException ex)
         {

@@ -9,7 +9,10 @@ internal sealed partial class ClientController
     private RegistrationControl RegistrationPage => _view.RegistrationPage;
     private RegistrationOtpControl RegistrationOtpPage => _view.RegistrationOtpPage;
     private DateTimeOffset? _demoOtpExpires;
+    private DateTimeOffset? _demoResendAvailableAt;
     private int _demoAttempts;
+    private static readonly TimeSpan DemoOtpLifetime = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan DemoResendDelay = TimeSpan.FromSeconds(30);
     private bool _demoRegistrationActive;
     internal bool CanOpenRegistration => CanOpenLogin && !_authenticated && !_remoteLocked && !_isClosing;
 
@@ -66,17 +69,42 @@ internal sealed partial class ClientController
 
     private void IssueDemoOtp()
     {
-        _demoOtpExpires = DateTimeOffset.UtcNow.AddMinutes(2);
+        var now = DateTimeOffset.UtcNow;
+        _demoOtpExpires = now + DemoOtpLifetime;
+        _demoResendAvailableAt = now + DemoResendDelay;
         _demoAttempts = 3;
         RegistrationOtpPage.OtpInput.Clear();
-        RenderDemoAttempts();
+        RefreshRegistrationOtpUi();
     }
 
-    private void RenderDemoAttempts() => RegistrationOtpPage.AttemptLabel.Text = $"Số lần thử còn lại: {_demoAttempts}";
+    internal void RefreshRegistrationOtpUi()
+    {
+        if (_view.IsDisposed || _view.Disposing) return;
+        var page = RegistrationOtpPage;
+        var now = DateTimeOffset.UtcNow;
+        bool issued = _demoRegistrationActive && _demoOtpExpires.HasValue && _demoResendAvailableAt.HasValue;
+        int remaining = issued ? (int)Math.Max(0, Math.Ceiling((_demoOtpExpires!.Value - now).TotalSeconds)) : 0;
+        int cooldown = issued ? (int)Math.Max(0, Math.Ceiling((_demoResendAvailableAt!.Value - now).TotalSeconds)) : 0;
+        bool canAct = issued && CanOpenRegistration && !_busy;
+        page.AttemptLabel.Text = issued ? $"Số lần thử còn lại: {_demoAttempts}" : "";
+        page.ExpiryLabel.Text = !issued ? "" : remaining > 0
+            ? $"Mã hết hạn sau {remaining / 60:00}:{remaining % 60:00}" : "Mã mô phỏng đã hết hạn.";
+        page.ResendCountdownLabel.Text = !issued ? "" : cooldown > 0
+            ? $"Có thể gửi lại sau {cooldown} giây." : "Có thể gửi lại mã mô phỏng.";
+        page.VerifyButton.Enabled = canAct && remaining > 0 && _demoAttempts > 0;
+        page.ResendButton.Enabled = canAct && cooldown == 0;
+    }
 
     internal void ResendRegistrationOtp()
     {
         if (!CanOpenRegistration || !_demoRegistrationActive || _busy || _demoOtpExpires is null) return;
+        if (_demoResendAvailableAt is null || DateTimeOffset.UtcNow < _demoResendAvailableAt.Value)
+        {
+            RefreshRegistrationOtpUi();
+            SetStatus("Chưa hết thời gian chờ gửi lại mã mô phỏng.", error: true);
+            return;
+        }
+        _errors.Clear();
         IssueDemoOtp();
         SetStatus("Đã gửi lại mã mô phỏng (123456). Không có email thật.");
     }
@@ -97,7 +125,7 @@ internal sealed partial class ClientController
         if (otp != "123456")
         {
             _demoAttempts--;
-            RenderDemoAttempts();
+            RefreshRegistrationOtpUi();
             RegistrationError(input, "Mã OTP mô phỏng không đúng."); return;
         }
         ResetRegistration();
@@ -109,6 +137,7 @@ internal sealed partial class ClientController
     {
         if (!CanOpenRegistration || !_demoRegistrationActive || _busy) return;
         _demoOtpExpires = null;
+        _demoResendAvailableAt = null;
         _demoAttempts = 0;
         RegistrationOtpPage.OtpInput.Clear();
         ShowPage("registration");
@@ -119,10 +148,11 @@ internal sealed partial class ClientController
     {
         _demoRegistrationActive = false;
         _demoOtpExpires = null;
+        _demoResendAvailableAt = null;
         _demoAttempts = 0;
         RegistrationPage.ClearForm();
         RegistrationOtpPage.OtpInput.Clear();
         RegistrationOtpPage.EmailLabel.Text = "";
-        RegistrationOtpPage.AttemptLabel.Text = "";
+        RefreshRegistrationOtpUi();
     }
 }
