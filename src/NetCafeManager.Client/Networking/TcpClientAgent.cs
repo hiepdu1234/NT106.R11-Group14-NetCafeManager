@@ -22,6 +22,17 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     private int _heartbeatStarted;
     private int _disposeStarted;
     private bool _transportFailed; // guarded by _requestLock
+    private readonly TimeSpan _connectTimeout;
+    private readonly TimeSpan _queueTimeout;
+    private readonly TimeSpan _requestTimeout;
+
+    internal TcpClientAgent(TimeSpan? connectTimeout = null, TimeSpan? queueTimeout = null,
+        TimeSpan? requestTimeout = null)
+    {
+        _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
+        _queueTimeout = queueTimeout ?? TimeSpan.FromSeconds(10);
+        _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(10);
+    }
 
     public event Action<TcpClientAgent, Exception>? HeartbeatFailed;
     public event Action<TcpClientAgent, SessionBalanceStatus>? BalanceStatusChanged;
@@ -40,6 +51,9 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
 
+        using var connectDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        connectDeadline.CancelAfter(_connectTimeout);
+        CancellationToken connectToken = connectDeadline.Token;
         TcpClient client = new();
         if (Interlocked.CompareExchange(ref _client, client, null) is not null)
         {
@@ -49,9 +63,9 @@ internal sealed class TcpClientAgent : IAsyncDisposable
 
         try
         {
-            await client.ConnectAsync(serverIp, port, cancellationToken)
+            await client.ConnectAsync(serverIp, port, connectToken)
                 .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
+            connectToken.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             Stream stream = client.GetStream();
             if (useTls)
@@ -78,7 +92,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                         CertificateRevocationCheckMode =
                             X509RevocationMode.NoCheck
                     },
-                    cancellationToken).ConfigureAwait(false);
+                    connectToken).ConfigureAwait(false);
                 }
                 catch (System.Security.Authentication.AuthenticationException ex) when (certificateRejected)
                 {
@@ -92,7 +106,14 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                 }
                 stream = secureStream;
             }
+            connectToken.ThrowIfCancellationRequested();
             _stream = stream;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && connectDeadline.IsCancellationRequested)
+        {
+            Interlocked.CompareExchange(ref _client, null, client);
+            client.Dispose();
+            throw new TimeoutException("Quá thời gian thiết lập TCP/TLS.");
         }
         catch
         {
@@ -107,7 +128,8 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        await _requestLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await _requestLock.WaitAsync(_queueTimeout, cancellationToken).ConfigureAwait(false))
+            throw new TimeoutException("Quá thời gian chờ gửi yêu cầu TCP.");
 
         try
         {
@@ -118,10 +140,13 @@ internal sealed class TcpClientAgent : IAsyncDisposable
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            cancellationToken.ThrowIfCancellationRequested();
+            timeout.CancelAfter(_requestTimeout);
 
             try
             {
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                System.Diagnostics.Debug.WriteLine("TCP request " + NetworkLogMetadata.Format(request));
                 await FrameProtocol.SendAsync(stream, request, timeout.Token)
                     .ConfigureAwait(false);
                 NetworkMessage? response = await FrameProtocol.ReceiveAsync(
@@ -133,12 +158,19 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                     throw new EndOfStreamException("Server đã đóng kết nối.");
                 }
 
-                if (response.ReplyTo != request.Id)
+                if (!string.Equals(response.ReplyTo, request.Id, StringComparison.Ordinal))
                 {
                     throw new InvalidDataException("Response không khớp RequestId.");
                 }
 
+                System.Diagnostics.Debug.WriteLine($"TCP response {NetworkLogMetadata.Format(response)} elapsedMs={elapsed.ElapsedMilliseconds}");
                 return response;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)
+            {
+                Volatile.Write(ref _transportFailed, true);
+                _client?.Dispose();
+                throw new RequestTransportTimeoutException();
             }
             catch
             {
@@ -338,4 +370,10 @@ internal sealed class TcpClientAgent : IAsyncDisposable
 
         heartbeatCancellation?.Dispose();
     }
+}
+
+// IOException keeps existing transport failure/reconnect paths active.
+internal sealed class RequestTransportTimeoutException : IOException
+{
+    internal RequestTransportTimeoutException() : base("Quá thời gian gửi hoặc nhận phản hồi TCP.") { }
 }

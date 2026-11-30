@@ -28,6 +28,7 @@ internal sealed class AdminDashboardControl : UserControl
     private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f), Multiline = true };
     private readonly Dictionary<TabPage, TabWork> _work = new();
     private readonly AsyncLocal<CancellationToken> _operationToken = new();
+    private readonly AsyncLocal<CancellationToken> _loadDeadline = new();
     private CancellationTokenSource? _session;
     private bool _mutationRunning;
 #if DEBUG
@@ -311,7 +312,11 @@ internal sealed class AdminDashboardControl : UserControl
             (!loading && (_mutationRunning || item.State != AdminTabLoadState.Loaded))) return;
         CancellationToken token = session.Token;
         var previousToken = _operationToken.Value;
+        var previousDeadline = _loadDeadline.Value;
+        using var deadline = loading ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+        deadline?.CancelAfter(TimeSpan.FromSeconds(20));
         _operationToken.Value = token;
+        _loadDeadline.Value = deadline?.Token ?? token;
         item.Running = true;
         if (loading) item.State = AdminTabLoadState.Loading;
         else _mutationRunning = true;
@@ -329,6 +334,7 @@ internal sealed class AdminDashboardControl : UserControl
             }
 #endif
             await action();
+            _loadDeadline.Value.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_session, session)) return;
             if (loading) item.State = AdminTabLoadState.Loaded;
@@ -338,13 +344,16 @@ internal sealed class AdminDashboardControl : UserControl
         {
             if (!ReferenceEquals(_session, session) || token.IsCancellationRequested) return;
             if (loading) item.State = AdminTabLoadState.Failed;
-            RenderState(item, loading ? "Tải thất bại. Bấm Làm mới để thử lại." :
+            RenderState(item, loading ? (deadline?.IsCancellationRequested == true
+                ? "Quá thời gian tải tab. Bấm Làm mới để thử lại."
+                : "Tải thất bại. Bấm Làm mới để thử lại.") :
                 "Thao tác thất bại hoặc chưa rõ kết quả. Làm mới để kiểm tra trước khi thực hiện lại.");
             item.Status.ForeColor = Theme.Error;
         }
         finally
         {
             _operationToken.Value = previousToken;
+            _loadDeadline.Value = previousDeadline;
             if (ReferenceEquals(_session, session))
             {
                 item.Running = false;
@@ -855,7 +864,10 @@ internal sealed class AdminDashboardControl : UserControl
             throw new OperationCanceledException("Phiên quản trị không còn hiệu lực.");
         sessionToken.ThrowIfCancellationRequested();
         cancellationToken.ThrowIfCancellationRequested();
-        JsonElement data = await _send(type, payload, sessionToken);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken,
+            _loadDeadline.Value, cancellationToken);
+        JsonElement data = await _send(type, payload, linked.Token);
+        linked.Token.ThrowIfCancellationRequested();
         sessionToken.ThrowIfCancellationRequested();
         cancellationToken.ThrowIfCancellationRequested();
         return data.Deserialize<T>(JsonOptions)

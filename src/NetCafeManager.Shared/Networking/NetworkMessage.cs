@@ -19,4 +19,22 @@ public sealed record NetworkMessage(
 
     [property: JsonPropertyName("data")]
     JsonElement Data
-);
+)
+{
+    // Nullable during the migration: old messages do not contain these fields.
+    [JsonPropertyName("sentAtUtc")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? SentAtUtc { get; init; }
+
+    [JsonPropertyName("isSuccess")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IsSuccess { get; init; }
+
+    [JsonPropertyName("errorCode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ErrorCode { get; init; }
+
+    [JsonPropertyName("message")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Message { get; init; }
+}
