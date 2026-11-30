@@ -538,15 +538,18 @@ internal sealed partial class ClientController
             _activeSession = null;
             client.StartHeartbeat(completed.Value.MachineName);
             _machinePage.MachineStatusLabel.Text = $"Đã xác thực: {completed.Value.MachineName}";
-            _settings = DesktopSettings.Create(
-                _machinePage.ServerHostInput.Text,
-                ReadServerPort(),
-                SelectedMode(),
-                completed.Value.MachineName,
-                _machinePage.MachineKeyInput.Text,
-                _machinePage.UseTlsInput.Checked,
-                _machinePage.ServerCertificateInput.Text);
-            _settings.Save();
+            if (_mock is null)
+            {
+                _settings = DesktopSettings.Create(
+                    _machinePage.ServerHostInput.Text,
+                    ReadServerPort(),
+                    SelectedMode(),
+                    completed.Value.MachineName,
+                    _machinePage.MachineKeyInput.Text,
+                    _machinePage.UseTlsInput.Checked,
+                    _machinePage.ServerCertificateInput.Text);
+                _settings.Save();
+            }
             UpdateDeviceBadge();
             return completed.Value;
         }
