@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetCafeManager.Shared/NetCafeManager.Shared.csproj" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/TcpClientAgent.cs" Link="TcpClientAgent.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ConnectionDisplayState.cs" Link="ConnectionDisplayState.cs" />
+  </ItemGroup>
+</Project>

@@ -263,6 +263,15 @@ internal sealed partial class ClientController
         {
             await action();
         }
+        catch (RequestTransportTimeoutException)
+        {
+            SetStatus("Yêu cầu TCP quá thời gian; kết nối phải được khôi phục. Kiểm tra kết quả trước khi thử lại giao dịch.", error: true);
+            await HandleNetworkFailureAsync();
+        }
+        catch (TimeoutException)
+        {
+            SetStatus("Quá thời gian kết nối hoặc chờ gửi yêu cầu. Vui lòng thử lại.", error: true);
+        }
         catch (OperationCanceledException)
         {
             SetStatus(_connectionState == ConnectionState.Disconnected

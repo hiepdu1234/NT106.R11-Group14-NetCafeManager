@@ -300,7 +300,8 @@ internal sealed partial class ClientController
         // Cancellation prevents queued UI requests and discards obsolete replies.
         // Once a frame is in flight, allow it to finish (agent has its own 10s timeout).
         // Interrupting a read without closing the socket can corrupt the next frame.
-        await _adminSendGate.WaitAsync(cancellationToken);
+        if (!await _adminSendGate.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken))
+            throw new TimeoutException("Quá thời gian chờ gửi yêu cầu Admin.");
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
