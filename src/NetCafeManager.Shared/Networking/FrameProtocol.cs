@@ -6,7 +6,7 @@ namespace NetCafeManager.Shared.Networking;
 
 public static class FrameProtocol
 {
-    private const int MaxPayloadSize = 64 * 1024;
+    public const int MaxPayloadSize = 64 * 1024;
 
     public static async Task SendAsync(
         Stream stream,
@@ -15,6 +15,8 @@ public static class FrameProtocol
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(message);
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateEnvelope(message);
 
         // Stamp outgoing frames only; never invent a timestamp on old received messages.
         NetworkMessage outgoing = message with
@@ -47,6 +49,7 @@ public static class FrameProtocol
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        cancellationToken.ThrowIfCancellationRequested();
 
         byte[] header = new byte[4];
 
@@ -75,11 +78,32 @@ public static class FrameProtocol
         await stream.ReadExactlyAsync(
             payload, cancellationToken);
 
-        NetworkMessage? message =
-            JsonSerializer.Deserialize<NetworkMessage>(payload);
+        NetworkMessage? message;
+        try
+        {
+            message = JsonSerializer.Deserialize<NetworkMessage>(payload);
+        }
+        catch (JsonException)
+        {
+            // Do not include untrusted JSON or field values in error messages.
+            throw new InvalidDataException("Thong diep JSON khong hop le.");
+        }
 
-        return message ?? throw new InvalidDataException(
-            "Thong diep JSON khong hop le.");
+        if (message is null)
+            throw new InvalidDataException("Thong diep JSON khong hop le.");
+
+        ValidateEnvelope(message);
+        return message;
+    }
+    // Transport validation only. Authentication, authorization and message-type
+    // specific DTO validation belong to the application layer.
+    private static void ValidateEnvelope(NetworkMessage message)
+    {
+        if (string.IsNullOrWhiteSpace(message.Id) ||
+            string.IsNullOrWhiteSpace(message.Type) ||
+            message.Data.ValueKind == JsonValueKind.Undefined)
+        {
+            throw new InvalidDataException("Thong diep thieu id, type hoac data.");
+        }
     }
 }
-
