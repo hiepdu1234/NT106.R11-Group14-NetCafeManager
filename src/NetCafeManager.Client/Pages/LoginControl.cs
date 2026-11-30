@@ -22,6 +22,10 @@ internal sealed class LoginControl : UserControl
     internal Button ForgotPasswordButton { get; } =
         NewButton("Quên mật khẩu?");
 
+    internal Button RegistrationButton { get; } = NewButton("Đăng ký tài khoản (Demo)");
+
+    public event EventHandler? RegistrationRequested;
+
     private readonly CheckBox _showPassword =
         NewCheckBox("Hiện mật khẩu");
 
@@ -59,6 +63,7 @@ internal sealed class LoginControl : UserControl
         AddItem(page, LoginButton);
 
         AddItem(page, ForgotPasswordButton);
+        AddItem(page, RegistrationButton);
 
         Controls.Add(page);
     }
@@ -80,6 +85,8 @@ internal sealed class LoginControl : UserControl
         {
             MachineSetupRequested?.Invoke(this, EventArgs.Empty);
         };
+
+        RegistrationButton.Click += (_, _) => RegistrationRequested?.Invoke(this, EventArgs.Empty);
 
         ForgotPasswordButton.Click += (_, _) =>
         {

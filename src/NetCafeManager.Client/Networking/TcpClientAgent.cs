@@ -21,6 +21,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     private Task? _disposeTask;
     private int _heartbeatStarted;
     private int _disposeStarted;
+    private bool _transportFailed; // guarded by _requestLock
 
     public event Action<TcpClientAgent, Exception>? HeartbeatFailed;
     public event Action<TcpClientAgent, SessionBalanceStatus>? BalanceStatusChanged;
@@ -94,6 +95,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (_transportFailed) throw new IOException("Kết nối TCP không còn hợp lệ.");
             Stream stream = _stream
                 ?? throw new InvalidOperationException("Client chưa kết nối Server.");
 
@@ -101,23 +103,33 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                 cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
 
-            await FrameProtocol.SendAsync(stream, request, timeout.Token)
-                .ConfigureAwait(false);
-            NetworkMessage? response = await FrameProtocol.ReceiveAsync(
-                stream,
-                timeout.Token).ConfigureAwait(false);
-
-            if (response is null)
+            try
             {
-                throw new EndOfStreamException("Server đã đóng kết nối.");
-            }
+                await FrameProtocol.SendAsync(stream, request, timeout.Token)
+                    .ConfigureAwait(false);
+                NetworkMessage? response = await FrameProtocol.ReceiveAsync(
+                    stream,
+                    timeout.Token).ConfigureAwait(false);
 
-            if (response.ReplyTo != request.Id)
+                if (response is null)
+                {
+                    throw new EndOfStreamException("Server đã đóng kết nối.");
+                }
+
+                if (response.ReplyTo != request.Id)
+                {
+                    throw new InvalidDataException("Response không khớp RequestId.");
+                }
+
+                return response;
+            }
+            catch
             {
-                throw new InvalidDataException("Response không khớp RequestId.");
+                // A partial frame or missing reply makes this stream unsafe to reuse.
+                _transportFailed = true;
+                _client?.Dispose();
+                throw;
             }
-
-            return response;
         }
         finally
         {

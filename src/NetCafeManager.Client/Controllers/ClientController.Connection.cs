@@ -17,16 +17,36 @@ namespace NetCafeManager.Client.Controllers;
 
 internal sealed partial class ClientController
 {
-    private async Task InvalidateConnectionSettingsAsync()
+    internal async Task InitializeStartupAsync()
     {
-        if (!_machineVerified && !_authenticated)
+        if (_isClosing) return;
+
+        if (string.IsNullOrWhiteSpace(_machinePage.ServerHostInput.Text) ||
+            !int.TryParse(_machinePage.ServerPortInput.Text.Trim(), out int port) ||
+            port is < 1 or > 65535 ||
+            string.IsNullOrWhiteSpace(_machinePage.MachineNameInput.Text) ||
+            string.IsNullOrWhiteSpace(_machinePage.MachineKeyInput.Text))
         {
+            ShowPage("machine");
+            SetStatus("Chưa có cấu hình ghép nối đầy đủ. Hãy thiết lập và xác thực thiết bị.");
             return;
         }
 
-        await ResetConnectionAsync();
-        ShowPage("login");
-        SetStatus("Cấu hình Server đã thay đổi. Hãy xác thực thiết bị lại.");
+        // Tái sử dụng handshake thật; không đánh dấu máy đã xác thực chỉ vì có cấu hình.
+        await ExecuteAsync(HandshakeAsync);
+    }
+
+    private async Task InvalidateConnectionSettingsAsync()
+    {
+        if (_client is null && !_machineVerified && !_authenticated)
+            return;
+
+        await ExecuteAsync(async () =>
+        {
+            await ResetConnectionAsync();
+            ShowPage("machine");
+            SetStatus("Cấu hình thiết bị đã thay đổi. Hãy xác thực thiết bị lại.");
+        });
     }
 
     private void SetConnectionState(ConnectionState state)
@@ -264,7 +284,7 @@ internal sealed partial class ClientController
                 return;
             }
 
-            ShowPage("login");
+            ShowPage("machine");
             SetConnectionState(ConnectionState.Reconnecting);
 
             TimeSpan[] retryDelays = automatic
@@ -363,6 +383,7 @@ internal sealed partial class ClientController
             return false;
         }
 
+        _adminPage.Dashboard.Clear();
         _client = null;
         if (current is not null)
         {
@@ -379,7 +400,6 @@ internal sealed partial class ClientController
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
         _adminPage.WelcomeLabel.Text = string.Empty;
-        _adminPage.Dashboard.Clear();
         _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
         if (updateConnectionState)
         {

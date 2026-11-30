@@ -25,7 +25,27 @@ internal sealed class AdminDashboardControl : UserControl
     private readonly DataGridView _machines = CreateGrid();
     private readonly DataGridView _audit = CreateGrid();
     private readonly List<HourPackageSummary> _packageItems = [];
-    private int _busy;
+    private readonly TabControl _tabs = new() { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 9.5f), Multiline = true };
+    private readonly Dictionary<TabPage, TabWork> _work = new();
+    private readonly AsyncLocal<CancellationToken> _operationToken = new();
+    private CancellationTokenSource? _session;
+    private bool _mutationRunning;
+#if DEBUG
+    private bool _demoInventoryFailureUsed;
+#endif
+
+    private sealed class TabWork
+    {
+        internal required string Title { get; init; }
+        internal required TabPage Page { get; init; }
+        internal required Func<Task> Load { get; init; }
+        internal required Label Status { get; init; }
+        internal List<Button> Buttons { get; } = new();
+        internal AdminTabLoadState State { get; set; } = AdminTabLoadState.NotLoaded;
+        internal bool Running { get; set; }
+    }
+
+    internal bool HasActiveSession => _session is not null;
 
     public AdminDashboardControl(
         Func<string, object, CancellationToken, Task<JsonElement>> send,
@@ -39,18 +59,32 @@ internal sealed class AdminDashboardControl : UserControl
         BuildLayout();
     }
 
-    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    // Start only after the Server-authenticated Admin page is visible.
+    public void StartSession()
     {
-        await LoadCustomersAsync(cancellationToken);
-        await LoadPackagesAsync(cancellationToken);
-        await LoadInventoryAsync(cancellationToken);
-        await LoadInvoicesAsync(cancellationToken);
-        await LoadMachinesAsync(cancellationToken);
-        await LoadAuditAsync(cancellationToken);
+        Clear();
+        _session = new CancellationTokenSource();
+#if DEBUG
+        _demoInventoryFailureUsed = false;
+#endif
+        _tabs.SelectedIndex = 0;
+        RefreshButtons();
+        _ = LoadSelectedTabAsync();
     }
 
     public void Clear()
     {
+        var previous = _session;
+        _session = null;
+        previous?.Cancel();
+        previous?.Dispose();
+        _mutationRunning = false;
+        foreach (TabWork item in _work.Values)
+        {
+            item.Running = false;
+            item.State = AdminTabLoadState.NotLoaded;
+            RenderState(item, "Chưa tải dữ liệu");
+        }
         _customers.Rows.Clear();
         _packages.Rows.Clear();
         _inventory.Rows.Clear();
@@ -58,22 +92,29 @@ internal sealed class AdminDashboardControl : UserControl
         _machines.Rows.Clear();
         _audit.Rows.Clear();
         _packageItems.Clear();
+        RefreshButtons();
     }
 
     private void BuildLayout()
     {
-        var tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 9.5f)
-        };
-        tabs.TabPages.Add(BuildCustomerTab());
-        tabs.TabPages.Add(BuildPackageTab());
-        tabs.TabPages.Add(BuildInventoryTab());
-        tabs.TabPages.Add(BuildInvoiceTab());
-        tabs.TabPages.Add(BuildMachineTab());
-        tabs.TabPages.Add(BuildAuditTab());
-        Controls.Add(tabs);
+        _tabs.TabPages.Add(BuildCustomerTab());
+        _tabs.TabPages.Add(BuildPackageTab());
+        _tabs.TabPages.Add(BuildInventoryTab());
+        _tabs.TabPages.Add(BuildInvoiceTab());
+        _tabs.TabPages.Add(BuildMachineTab());
+        _tabs.TabPages.Add(BuildAuditTab());
+        Controls.Add(_tabs);
+        _tabs.SelectedIndexChanged += async (_, _) => await LoadSelectedTabAsync();
+        RefreshButtons();
+    }
+
+    private Task LoadSelectedTabAsync()
+    {
+        var page = _tabs.SelectedTab;
+        if (_session is null || page is null || !_work.TryGetValue(page, out var item) ||
+            item.State != AdminTabLoadState.NotLoaded)
+            return Task.CompletedTask;
+        return RunAsync(page, item.Load, loading: true);
     }
 
     private TabPage BuildCustomerTab()
@@ -208,8 +249,15 @@ internal sealed class AdminDashboardControl : UserControl
             WrapContents = true,
             Padding = new Padding(0, 0, 0, 7)
         };
-        foreach ((string text, Func<Task> action) in actions)
+        // The first action on each existing tab is its refresh/read operation.
+        var status = new Label { Dock = DockStyle.Top, AutoSize = true, Text = "Chưa tải dữ liệu", Padding = new Padding(0, 2, 0, 6) };
+        var item = new TabWork { Title = title, Page = page, Load = actions[0].Action, Status = status };
+        _work.Add(page, item);
+        RenderState(item, "Chưa tải dữ liệu");
+        for (int i = 0; i < actions.Length; i++)
         {
+            var (text, action) = actions[i];
+            bool loading = i == 0;
             var button = new Button
             {
                 Text = text,
@@ -217,41 +265,92 @@ internal sealed class AdminDashboardControl : UserControl
                 Height = 34,
                 Margin = new Padding(0, 0, 7, 5)
             };
-            button.Click += async (_, _) => await RunAsync(action);
+            button.Click += async (_, _) => await RunAsync(page, action, loading);
             toolbar.Controls.Add(button);
+            item.Buttons.Add(button);
         }
-
         page.Controls.Add(grid);
+        page.Controls.Add(status);
         page.Controls.Add(toolbar);
         return page;
     }
 
-    private async Task RunAsync(Func<Task> action)
+    private static void RenderState(TabWork item, string message)
     {
-        if (Interlocked.Exchange(ref _busy, 1) != 0)
+        item.Status.Text = message;
+        item.Page.Text = item.Title + (item.State switch
         {
-            return;
-        }
+            AdminTabLoadState.NotLoaded => " · Chưa tải",
+            AdminTabLoadState.Loading => " · Đang tải",
+            AdminTabLoadState.Loaded => " · Đã tải",
+            AdminTabLoadState.Failed => " · Lỗi",
+            _ => ""
+        });
+        item.Status.ForeColor = item.State switch
+        {
+            AdminTabLoadState.Failed => Theme.Error,
+            AdminTabLoadState.Loaded => Theme.Success,
+            _ => Theme.TextSecondary
+        };
+    }
 
+    private void RefreshButtons()
+    {
+        foreach (TabWork item in _work.Values)
+        {
+            for (int i = 0; i < item.Buttons.Count; i++)
+                item.Buttons[i].Enabled = _session is not null && !item.Running &&
+                    (i == 0 || (!_mutationRunning && item.State == AdminTabLoadState.Loaded));
+        }
+    }
+
+    private async Task RunAsync(TabPage page, Func<Task> action, bool loading)
+    {
+        var session = _session;
+        if (session is null || !_work.TryGetValue(page, out var item) || item.Running ||
+            (!loading && (_mutationRunning || item.State != AdminTabLoadState.Loaded))) return;
+        CancellationToken token = session.Token;
+        var previousToken = _operationToken.Value;
+        _operationToken.Value = token;
+        item.Running = true;
+        if (loading) item.State = AdminTabLoadState.Loading;
+        else _mutationRunning = true;
+        RenderState(item, loading ? "Đang tải dữ liệu..." : "Đang thực hiện thao tác...");
+        RefreshButtons();
         try
         {
-            Enabled = false;
+#if DEBUG
+            // Opt-in one-shot local failure for regression tests. No request is sent.
+            if (loading && item.Title == "Kho / sản phẩm" && !_demoInventoryFailureUsed &&
+                Environment.GetEnvironmentVariable("NETCAFE_DEMO_FAIL_ADMIN_TAB") == "inventory")
+            {
+                _demoInventoryFailureUsed = true;
+                throw new InvalidOperationException("Lỗi tải tab mô phỏng (Debug).");
+            }
+#endif
             await action();
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_session, session)) return;
+            if (loading) item.State = AdminTabLoadState.Loaded;
+            RenderState(item, loading ? "Đã tải dữ liệu" : "Thao tác đã kết thúc");
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            _setStatus(exception.Message, true);
-            MessageBox.Show(
-                FindForm(),
-                exception.Message,
-                "Thao tác quản trị thất bại",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
+            if (!ReferenceEquals(_session, session) || token.IsCancellationRequested) return;
+            if (loading) item.State = AdminTabLoadState.Failed;
+            RenderState(item, loading ? "Tải thất bại. Bấm Làm mới để thử lại." :
+                "Thao tác thất bại hoặc chưa rõ kết quả. Làm mới để kiểm tra trước khi thực hiện lại.");
+            item.Status.ForeColor = Theme.Error;
         }
         finally
         {
-            Enabled = true;
-            Interlocked.Exchange(ref _busy, 0);
+            _operationToken.Value = previousToken;
+            if (ReferenceEquals(_session, session))
+            {
+                item.Running = false;
+                if (!loading) _mutationRunning = false;
+                RefreshButtons();
+            }
         }
     }
 
@@ -274,7 +373,6 @@ internal sealed class AdminDashboardControl : UserControl
             _customers.Rows[^1].Tag = item;
         }
         SelectFirst(_customers);
-        _setStatus($"Đã tải {items.Count} tài khoản khách hàng.", false);
     }
 
     private async Task LoadPackagesAsync(CancellationToken cancellationToken = default)
@@ -296,7 +394,6 @@ internal sealed class AdminDashboardControl : UserControl
                 item.IsActive ? "Có" : "Không");
         }
         SelectFirst(_packages);
-        _setStatus($"Đã tải {items.Count} gói giờ.", false);
     }
 
     private async Task LoadInventoryAsync(CancellationToken cancellationToken = default)
@@ -320,7 +417,6 @@ internal sealed class AdminDashboardControl : UserControl
             _inventory.Rows[^1].Tag = item;
         }
         SelectFirst(_inventory);
-        _setStatus($"Đã tải {items.Count} mặt hàng/dịch vụ.", false);
     }
 
     private async Task LoadInvoicesAsync(CancellationToken cancellationToken = default)
@@ -343,7 +439,6 @@ internal sealed class AdminDashboardControl : UserControl
             _invoices.Rows[^1].Tag = item;
         }
         SelectFirst(_invoices);
-        _setStatus($"Đã tải {items.Count} hóa đơn gần nhất.", false);
     }
 
     private async Task CreateCustomerAsync()
@@ -754,7 +849,15 @@ internal sealed class AdminDashboardControl : UserControl
         CancellationToken cancellationToken = default)
         where T : class
     {
-        JsonElement data = await _send(type, payload, cancellationToken);
+        CancellationToken sessionToken = _operationToken.Value;
+        // Scope every read and existing mutation to the originating Admin session.
+        if (!sessionToken.CanBeCanceled || _session is null || sessionToken != _session.Token)
+            throw new OperationCanceledException("Phiên quản trị không còn hiệu lực.");
+        sessionToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
+        JsonElement data = await _send(type, payload, sessionToken);
+        sessionToken.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
         return data.Deserialize<T>(JsonOptions)
             ?? throw new InvalidDataException(
                 $"Server không trả dữ liệu {typeof(T).Name} hợp lệ.");

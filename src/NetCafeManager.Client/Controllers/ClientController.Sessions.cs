@@ -239,8 +239,31 @@ internal sealed partial class ClientController
             _activeSession = null;
         }
 
-        // Server huy session token theo context va tra COMMAND_RESULT.
-        await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+        // Stop queued Admin work and discard old UI responses before logout.
+        if (_adminPage.Dashboard.HasActiveSession)
+        {
+            IServerGateway source = _client!;
+            _adminPage.Dashboard.Clear();
+            try
+            {
+                await _adminSendGate.WaitAsync(timeout.Token);
+                _adminSendGate.Release();
+                if (!ReferenceEquals(_client, source) || !CanOpenLogin)
+                    throw new InvalidOperationException("Kết nối đã thay đổi trong lúc đăng xuất.");
+                await SendOnClientAsync(source, NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+                if (!ReferenceEquals(_client, source)) return;
+            }
+            catch
+            {
+                if (ReferenceEquals(_client, source) && await ResetConnectionAsync(source) && !_isClosing)
+                    ShowPage("machine");
+                throw;
+            }
+        }
+        else
+        {
+            await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+        }
         _authenticated = false;
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
@@ -267,16 +290,45 @@ internal sealed partial class ClientController
         SetStatus($"Đã tải {products.Count} sản phẩm.", success: true);
     }
 
+    private readonly SemaphoreSlim _adminSendGate = new(1, 1);
+
     internal async Task<JsonElement> SendAdminAsync(
         string type,
         object payload,
         CancellationToken cancellationToken)
     {
-        NetworkMessage response = await SendAsync(
-            type,
-            payload,
-            cancellationToken);
-        return response.Data.Clone();
+        // Cancellation prevents queued UI requests and discards obsolete replies.
+        // Once a frame is in flight, allow it to finish (agent has its own 10s timeout).
+        // Interrupting a read without closing the socket can corrupt the next frame.
+        await _adminSendGate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureMachineVerified();
+            if (!_authenticated || !_adminPage.Dashboard.HasActiveSession || _isClosing || _remoteLocked)
+                throw new InvalidOperationException("Phiên quản trị không còn hiệu lực.");
+            IServerGateway source = _client!;
+            NetworkMessage response;
+            try
+            {
+                response = await SendOnClientAsync(source, type, payload, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or
+                InvalidDataException or JsonException or OperationCanceledException or ObjectDisposedException)
+            {
+                if (ReferenceEquals(_client, source) && !_isClosing)
+                    _ = StartReconnectAsync(source, automatic: true);
+                throw;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(_client, source) || !_authenticated || _isClosing)
+                throw new OperationCanceledException("Phiên quản trị đã thay đổi.");
+            return response.Data.Clone();
+        }
+        finally
+        {
+            _adminSendGate.Release();
+        }
     }
 
     internal async Task PurchaseProductAsync()

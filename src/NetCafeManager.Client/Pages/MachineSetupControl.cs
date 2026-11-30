@@ -54,13 +54,18 @@ internal sealed class MachineSetupControl : UserControl
             isPrimary: true);
 
     internal Button BackButton { get; } =
-        NewButton("Quay lại");
+        NewButton("Quay lại đăng nhập");
+
+    internal Button ForgotPasswordButton { get; } =
+        NewButton("Quên mật khẩu");
 
     // 4. Các sự kiện giao tiếp với MainForm
 
     public event EventHandler? HandshakeRequested;
 
     public event EventHandler? BackRequested;
+
+    public event EventHandler? ForgotPasswordRequested;
 
     // 5. Constructor
 
@@ -105,6 +110,7 @@ internal sealed class MachineSetupControl : UserControl
         AddItem(page, MachineStatusLabel);
 
         AddItem(page, BackButton);
+        AddItem(page, ForgotPasswordButton);
 
         Controls.Add(page);
     }
@@ -117,6 +123,9 @@ internal sealed class MachineSetupControl : UserControl
         {
             HandshakeRequested?.Invoke(this, EventArgs.Empty);
         };
+
+        ForgotPasswordButton.Click += (_, _) =>
+            ForgotPasswordRequested?.Invoke(this, EventArgs.Empty);
 
         BackButton.Click += (_, _) =>
         {
