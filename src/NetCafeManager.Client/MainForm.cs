@@ -41,7 +41,7 @@ public sealed class MainForm : Form
         AccessibleName = "Trạng thái kết nối Server",
         Font = new Font("Segoe UI", 9, FontStyle.Bold),
         ForeColor = Theme.Error,
-        Text = "Mất kết nối"
+        Text = "Chưa kết nối"
     };
     private readonly Label _deviceBadge = new()
     {
@@ -189,7 +189,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Margin = Padding.Empty
         };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 235));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 175));
         footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -419,14 +419,25 @@ public sealed class MainForm : Form
         return false;
     }
 
-    internal void RenderConnectionState(ConnectionState state)
+    internal void RenderConnectionState(ConnectionDisplayState state)
     {
-        (_connectionStatus.Text, _connectionStatus.ForeColor) = state switch
+        (string text, Color color) = state switch
         {
-            ConnectionState.Connected => ("Đã kết nối", Theme.Success),
-            ConnectionState.Connecting => ("Đang kết nối", Theme.Cyan),
-            ConnectionState.Reconnecting => ("Đang kết nối lại", Color.DarkOrange),
-            _ => ("Mất kết nối", Theme.Error)
+            ConnectionDisplayState.Connecting => ("Đang kết nối", Theme.Cyan),
+            ConnectionDisplayState.Connected => ("Đã kết nối\nChưa xác thực máy", Theme.Cyan),
+            ConnectionDisplayState.AuthenticatingMachine => ("Đã kết nối\nĐang xác thực máy", Theme.Cyan),
+            ConnectionDisplayState.MachineVerified => ("Đã kết nối\nĐã xác thực máy", Theme.Success),
+            ConnectionDisplayState.Lost => ("Mất kết nối", Theme.Error),
+            ConnectionDisplayState.Reconnecting => ("Đang kết nối lại", Color.DarkOrange),
+            ConnectionDisplayState.Rejected => ("Server từ chối kết nối / xác thực", Theme.Error),
+            ConnectionDisplayState.InvalidCertificate => ("Chứng thư TLS không hợp lệ", Theme.Error),
+            ConnectionDisplayState.TlsFailed => ("Kết nối TLS thất bại", Theme.Error),
+            ConnectionDisplayState.ConnectionFailed => ("Kết nối thất bại", Theme.Error),
+            _ => ("Chưa kết nối", Theme.TextSecondary)
         };
+        _connectionStatus.Text = text;
+        _connectionStatus.ForeColor = color;
+        _machinePage.MachineStatusLabel.Text = text.Replace('\n', ' ');
+        _machinePage.MachineStatusLabel.ForeColor = color;
     }
 }

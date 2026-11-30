@@ -55,15 +55,19 @@ internal sealed class TcpClientAgent : IAsyncDisposable
             if (useTls)
             {
                 string? expected = NormalizeThumbprint(expectedCertificateSha256);
+                bool certificateRejected = false;
                 var secureStream = new SslStream(
                     stream,
                     leaveInnerStreamOpen: false,
                     (_, certificate, _, policyErrors) =>
-                        ValidateServerCertificate(
-                            certificate,
-                            policyErrors,
-                            expected));
-                await secureStream.AuthenticateAsClientAsync(
+                    {
+                        bool accepted = ValidateServerCertificate(certificate, policyErrors, expected);
+                        certificateRejected = !accepted;
+                        return accepted;
+                    });
+                try
+                {
+                    await secureStream.AuthenticateAsClientAsync(
                     new SslClientAuthenticationOptions
                     {
                         TargetHost = serverIp,
@@ -73,6 +77,17 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                             X509RevocationMode.NoCheck
                     },
                     cancellationToken).ConfigureAwait(false);
+                }
+                catch (System.Security.Authentication.AuthenticationException ex) when (certificateRejected)
+                {
+                    secureStream.Dispose();
+                    throw new ServerCertificateRejectedException(ex);
+                }
+                catch
+                {
+                    secureStream.Dispose();
+                    throw;
+                }
                 stream = secureStream;
             }
             _stream = stream;

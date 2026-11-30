@@ -277,6 +277,14 @@ internal sealed partial class ClientController
             SetStatus("Phản hồi từ Server không đúng định dạng giao thức.", error: true);
             await HandleNetworkFailureAsync();
         }
+        catch (ServerCertificateRejectedException)
+        {
+            SetStatus("Chứng thư TLS không hợp lệ. Kiểm tra chứng thư và dấu vân tay SHA-256 do nhóm cấp; không tắt xác minh TLS.", error: true);
+        }
+        catch (System.Security.Authentication.AuthenticationException)
+        {
+            SetStatus("Không thể thiết lập TLS. Kiểm tra cấu hình Server và chứng thư.", error: true);
+        }
         catch (InvalidOperationException ex)
         {
             // Chi hien thi thong bao nghiep vu; khong in mat khau/token/OTP.

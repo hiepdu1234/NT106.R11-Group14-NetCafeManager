@@ -39,7 +39,11 @@ internal sealed partial class ClientController
     private async Task InvalidateConnectionSettingsAsync()
     {
         if (_client is null && !_machineVerified && !_authenticated)
+        {
+            if (!_busy && _connectionState == ConnectionState.Disconnected)
+                DisplayConnection(ConnectionDisplayState.NotConnected);
             return;
+        }
 
         await ExecuteAsync(async () =>
         {
@@ -56,10 +60,34 @@ internal sealed partial class ClientController
             return;
         }
 
+        var previous = _connectionState;
         _connectionState = state;
-        _view.RenderConnectionState(state);
+        DisplayConnection(state switch
+        {
+            ConnectionState.Connecting => ConnectionDisplayState.Connecting,
+            ConnectionState.Connected => _machineVerified ? ConnectionDisplayState.MachineVerified : ConnectionDisplayState.Connected,
+            ConnectionState.Reconnecting => ConnectionDisplayState.Reconnecting,
+            _ => previous is ConnectionState.Connected or ConnectionState.Reconnecting
+                ? ConnectionDisplayState.Lost : ConnectionDisplayState.NotConnected
+        });
         UpdateButtonStates();
     }
+
+    private void DisplayConnection(ConnectionDisplayState state)
+    {
+        if (!_view.IsDisposed && !_view.Disposing)
+            _view.RenderConnectionState(state);
+    }
+
+    private static ConnectionDisplayState DescribeConnectionFailure(Exception? error) => error switch
+    {
+        ServerCertificateRejectedException => ConnectionDisplayState.InvalidCertificate,
+        System.Security.Authentication.AuthenticationException => ConnectionDisplayState.TlsFailed,
+        MachineHandshakeRejectedException => ConnectionDisplayState.Rejected,
+        System.Net.Sockets.SocketException ex when ex.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused
+            => ConnectionDisplayState.Rejected,
+        _ => ConnectionDisplayState.ConnectionFailed
+    };
 
     private async Task EnsureConnectedAsync(CancellationToken cancellationToken)
     {
@@ -79,6 +107,7 @@ internal sealed partial class ClientController
         client.BalanceStatusChanged += HandleBalanceStatusChanged;
         client.HeartbeatReceived += HandleHeartbeatReceived;
         _client = client;
+        DisplayConnection(ConnectionDisplayState.Connecting);
         try
         {
             await client.ConnectAsync(
@@ -87,12 +116,14 @@ internal sealed partial class ClientController
                 cancellationToken,
                 _machinePage.UseTlsInput.Checked,
                 _machinePage.ServerCertificateInput.Text);
+            if (ReferenceEquals(_client, client)) DisplayConnection(ConnectionDisplayState.Connected);
         }
-        catch
+        catch (Exception ex)
         {
             if (ReferenceEquals(_client, client))
             {
                 _client = null;
+                DisplayConnection(DescribeConnectionFailure(ex));
             }
             client.HeartbeatFailed -= HandleHeartbeatFailure;
             client.BalanceStatusChanged -= HandleBalanceStatusChanged;
@@ -142,6 +173,8 @@ internal sealed partial class ClientController
         string? error = ReadError(response);
         if (error is not null)
         {
+            if (type is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
+                throw new MachineHandshakeRejectedException();
             throw new InvalidOperationException(error);
         }
         if (response.Type != NetworkMessageTypes.CommandResult)
@@ -234,6 +267,13 @@ internal sealed partial class ClientController
 
     private async Task HandleNetworkFailureAsync()
     {
+        if (_connectionState == ConnectionState.Disconnected && _client is not null && !_machineVerified && !_isClosing)
+        {
+            await ResetConnectionAsync(_client);
+            DisplayConnection(ConnectionDisplayState.Lost);
+            return;
+        }
+
         if (_connectionState is ConnectionState.Reconnecting or
             ConnectionState.Disconnected)
         {
@@ -347,11 +387,8 @@ internal sealed partial class ClientController
             }
 
             SetConnectionState(ConnectionState.Disconnected);
-            SetStatus(
-                $"Không thể kết nối lại sau 3 lần thử. " +
-                $"Kiểm tra Server/mạng rồi bấm 'Kết nối lại Server'. " +
-                $"Chi tiết: {lastError?.Message}",
-                error: true);
+            DisplayConnection(DescribeConnectionFailure(lastError));
+            SetStatus("Không thể kết nối lại sau 3 lần thử. Kiểm tra cấu hình, Server và mạng rồi thử lại.", error: true);
         }
         catch (OperationCanceledException)
             when (_applicationLifetime.IsCancellationRequested)
@@ -467,6 +504,7 @@ internal sealed partial class ClientController
                 _machinePage.UseTlsInput.Checked,
                 _machinePage.ServerCertificateInput.Text);
 
+            DisplayConnection(ConnectionDisplayState.AuthenticatingMachine);
             SessionResult<MachineHandshakeChallenge> challenge =
                 await SendResultOnClientAsync<
                     SessionResult<MachineHandshakeChallenge>,
@@ -477,7 +515,7 @@ internal sealed partial class ClientController
                     cancellationToken);
             if (!challenge.IsSuccess || challenge.Value is null)
             {
-                throw new InvalidOperationException(challenge.Message);
+                throw new MachineHandshakeRejectedException();
             }
 
             string proof = MachineHandshakeProof.ComputeBase64(machineKey, challenge.Value);
@@ -491,7 +529,7 @@ internal sealed partial class ClientController
                     cancellationToken);
             if (!completed.IsSuccess || completed.Value is null)
             {
-                throw new InvalidOperationException(completed.Message);
+                throw new MachineHandshakeRejectedException();
             }
 
             _machineVerified = true;
@@ -569,10 +607,11 @@ internal sealed partial class ClientController
                 $"Máy {verified.MachineName} đã xác thực. Có thể đăng nhập.",
                 success: true);
         }
-        catch
+        catch (Exception ex)
         {
             await ResetConnectionAsync();
             SetConnectionState(ConnectionState.Disconnected);
+            DisplayConnection(DescribeConnectionFailure(ex));
             throw;
         }
     }
