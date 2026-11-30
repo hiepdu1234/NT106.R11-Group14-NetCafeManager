@@ -1,6 +1,6 @@
 namespace NetCafeManager.Client.Networking;
 
-internal enum ConnectionState
+public enum ConnectionState
 {
     Disconnected,
     Connecting,

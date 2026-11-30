@@ -3,8 +3,18 @@ using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Client.Networking;
 
-internal interface IServerGateway : IAsyncDisposable
+public interface IServerGateway : IAsyncDisposable
 {
+    ConnectionState State { get; }
+    event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
+    event EventHandler<ServerPushMessageEventArgs>? PushReceived;
+
+    Task ConnectAsync(ServerConnectionOptions options, CancellationToken cancellationToken);
+    Task<TResponse> SendAsync<TRequest, TResponse>(string messageType, TRequest request,
+        CancellationToken cancellationToken);
+    Task DisconnectAsync();
+
+    // Compatibility with the current controller and heartbeat protocol.
     event Action<IServerGateway, Exception>? HeartbeatFailed;
     event Action<IServerGateway, SessionBalanceStatus>? BalanceStatusChanged;
     event Action<IServerGateway, MachineHeartbeatAck>? HeartbeatReceived;

@@ -27,6 +27,8 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     public event Action<TcpClientAgent, SessionBalanceStatus>? BalanceStatusChanged;
     public event Action<TcpClientAgent, MachineHeartbeatAck>? HeartbeatReceived;
 
+    internal bool HasTransportFailed => Volatile.Read(ref _transportFailed);
+
     public bool IsDisposed => Volatile.Read(ref _disposeStarted) == 1;
 
     public async Task ConnectAsync(
@@ -141,7 +143,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
             catch
             {
                 // A partial frame or missing reply makes this stream unsafe to reuse.
-                _transportFailed = true;
+                Volatile.Write(ref _transportFailed, true);
                 _client?.Dispose();
                 throw;
             }
