@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetCafeManager.Shared/NetCafeManager.Shared.csproj" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/MockServerGateway.cs" Link="MockServerGateway.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/IServerGateway.cs" Link="IServerGateway.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ConnectionState.cs" Link="ConnectionState.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ConnectionDisplayState.cs" Link="ConnectionDisplayState.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ServerConnectionOptions.cs" Link="ServerConnectionOptions.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ConnectionStateChangedEventArgs.cs" Link="ConnectionStateChangedEventArgs.cs" />
+    <Compile Include="../../src/NetCafeManager.Client/Networking/ServerPushMessageEventArgs.cs" Link="ServerPushMessageEventArgs.cs" />
+  </ItemGroup>
+</Project>
