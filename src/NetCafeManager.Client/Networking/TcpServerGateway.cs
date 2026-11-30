@@ -56,7 +56,6 @@ internal sealed class TcpServerGateway : IServerGateway
     public Task ConnectAsync(ServerConnectionOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.MachineName);
         return ConnectCoreAsync(options.ServerHost, options.Port, options.MachineName.Trim(),
             cancellationToken, options.UseTls, options.ExpectedCertificateSha256);
     }
@@ -111,12 +110,33 @@ internal sealed class TcpServerGateway : IServerGateway
         var envelope = new NetworkMessage(Guid.NewGuid().ToString("N"), messageType,
             machineName, null, JsonSerializer.SerializeToElement(request, JsonOptions));
         NetworkMessage response = await SendRequestAsync(envelope, cancellationToken).ConfigureAwait(false);
-        if (response.Type == "ERROR")
-            throw new InvalidOperationException("Server đã từ chối yêu cầu.");
+        if (response.Type == NetworkMessageTypes.Error)
+        {
+            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
+                throw new MachineHandshakeRejectedException();
+            throw new InvalidOperationException(ReadError(response));
+        }
         if (response.Type != NetworkMessageTypes.CommandResult)
             throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
+        // Preserve the response payload for the Admin UI without exposing the TCP envelope.
+        if (typeof(TResponse) == typeof(JsonElement))
+            return (TResponse)(object)response.Data.Clone();
         TResponse? value = response.Data.Deserialize<TResponse>(JsonOptions);
         return value is null ? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.") : value;
+    }
+
+    private static string ReadError(NetworkMessage response)
+    {
+        string code = "UNKNOWN";
+        string message = "Server đã từ chối yêu cầu.";
+        if (response.Data.ValueKind == JsonValueKind.Object)
+        {
+            if (response.Data.TryGetProperty("code", out JsonElement codeElement))
+                code = codeElement.ToString();
+            if (response.Data.TryGetProperty("message", out JsonElement messageElement))
+                message = messageElement.ToString();
+        }
+        return code == "E001" ? "Server chưa triển khai lệnh này (E001)." : $"{message} ({code})";
     }
 
     public void StartHeartbeat(string machineName) => _agent.StartHeartbeat(machineName);

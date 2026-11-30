@@ -79,7 +79,11 @@ public sealed class MainForm : Form
     internal Button? ReconnectButton => _reconnectButton;
     internal ErrorProvider Errors => _errors;
 
-    public MainForm()
+    public MainForm() : this(() => new TcpServerGateway())
+    {
+    }
+
+    internal MainForm(Func<IServerGateway> gatewayFactory)
     {
         Text = "NetCafeManager | Đăng nhập";
         StartPosition = FormStartPosition.CenterScreen;
@@ -91,7 +95,7 @@ public sealed class MainForm : Form
 
         _errors.ContainerControl = this;
         _errors.BlinkStyle = ErrorBlinkStyle.NeverBlink;
-        _controller = new ClientController(this);
+        _controller = new ClientController(this, gatewayFactory);
         _adminPage = new AdminPageControl(new AdminDashboardControl(
             _controller.SendAdminAsync,
             (message, error) => SetStatus(message, error: error, success: !error)));

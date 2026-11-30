@@ -308,7 +308,7 @@ internal sealed partial class ClientController
             if (!_authenticated || !_adminPage.Dashboard.HasActiveSession || _isClosing || _remoteLocked)
                 throw new InvalidOperationException("Phiên quản trị không còn hiệu lực.");
             IServerGateway source = _client!;
-            NetworkMessage response;
+            JsonElement response;
             try
             {
                 response = await SendOnClientAsync(source, type, payload, CancellationToken.None);
@@ -323,7 +323,7 @@ internal sealed partial class ClientController
             cancellationToken.ThrowIfCancellationRequested();
             if (!ReferenceEquals(_client, source) || !_authenticated || _isClosing)
                 throw new OperationCanceledException("Phiên quản trị đã thay đổi.");
-            return response.Data.Clone();
+            return response.Clone();
         }
         finally
         {
