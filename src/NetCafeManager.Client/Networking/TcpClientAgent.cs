@@ -145,6 +145,8 @@ internal sealed class TcpClientAgent : IAsyncDisposable
 
             try
             {
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                System.Diagnostics.Debug.WriteLine("TCP request " + NetworkLogMetadata.Format(request));
                 await FrameProtocol.SendAsync(stream, request, timeout.Token)
                     .ConfigureAwait(false);
                 NetworkMessage? response = await FrameProtocol.ReceiveAsync(
@@ -161,6 +163,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                     throw new InvalidDataException("Response không khớp RequestId.");
                 }
 
+                System.Diagnostics.Debug.WriteLine($"TCP response {NetworkLogMetadata.Format(response)} elapsedMs={elapsed.ElapsedMilliseconds}");
                 return response;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeout.IsCancellationRequested)

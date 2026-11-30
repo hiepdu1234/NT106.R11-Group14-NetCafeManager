@@ -165,8 +165,8 @@ internal sealed class TcpServer
                             break;
                         }
 
-                        Console.WriteLine(
-                            $"Nhan thong diep: {request.Type}, ID: {request.Id}");
+                        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                        Console.WriteLine("TCP request " + NetworkLogMetadata.Format(request));
 
                         NetworkMessage response = await DispatchAsync(
                             request,
@@ -179,6 +179,7 @@ internal sealed class TcpServer
                             stream,
                             response,
                             connectionCancellation.Token);
+                        Console.WriteLine($"TCP response {NetworkLogMetadata.Format(response)} elapsedMs={elapsed.ElapsedMilliseconds}");
                     }
                 }
             }
@@ -280,8 +281,7 @@ internal sealed class TcpServer
             }
 
             context.HeartbeatTimedOut = true;
-            Console.WriteLine(
-                $"Heartbeat timeout cho may {context.VerifiedMachine?.MachineName ?? "chua-xac-thuc"}.");
+            Console.WriteLine("Heartbeat timeout; closing connection.");
             try
             {
                 client.Client.Shutdown(SocketShutdown.Both);
