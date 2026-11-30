@@ -16,8 +16,14 @@ public static class FrameProtocol
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(message);
 
+        // Stamp outgoing frames only; never invent a timestamp on old received messages.
+        NetworkMessage outgoing = message with
+        {
+            SentAtUtc = (message.SentAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime()
+        };
+
         byte[] payload =
-            JsonSerializer.SerializeToUtf8Bytes(message);
+            JsonSerializer.SerializeToUtf8Bytes(outgoing);
 
         if (payload.Length == 0 ||
             payload.Length > MaxPayloadSize)
