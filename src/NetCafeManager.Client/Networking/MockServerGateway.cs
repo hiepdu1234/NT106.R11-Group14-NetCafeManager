@@ -107,7 +107,8 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
     public async Task<NetworkMessage> SendRequestAsync(NetworkMessage request, CancellationToken cancellationToken = default)
     {
         JsonElement result = await SendAsync<JsonElement, JsonElement>(request.Type, request.Data, cancellationToken).ConfigureAwait(false);
-        return new(Guid.NewGuid().ToString("N"), NetworkMessageTypes.CommandResult, _machine, request.Id, result);
+        return ResponseMetadata.WithResult(new NetworkMessage(Guid.NewGuid().ToString("N"),
+            NetworkMessageTypes.CommandResult, _machine, request.Id, result), request.Type);
     }
 
     private static T Read<T>(JsonElement data) where T : class => data.Deserialize<T>(JsonOptions)

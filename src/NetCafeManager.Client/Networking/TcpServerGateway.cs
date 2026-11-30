@@ -110,6 +110,7 @@ internal sealed class TcpServerGateway : IServerGateway
         var envelope = new NetworkMessage(Guid.NewGuid().ToString("N"), messageType,
             machineName, null, JsonSerializer.SerializeToElement(request, JsonOptions));
         NetworkMessage response = await SendRequestAsync(envelope, cancellationToken).ConfigureAwait(false);
+        ResponseMetadata.ValidateResponse(response);
         if (response.Type == NetworkMessageTypes.Error)
         {
             if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
@@ -118,7 +119,9 @@ internal sealed class TcpServerGateway : IServerGateway
         }
         if (response.Type != NetworkMessageTypes.CommandResult)
             throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
-        // Preserve the response payload for the Admin UI without exposing the TCP envelope.
+        if (response.IsSuccess == false && ResponseMetadata.ReadStatus(response.Data) is null)
+            throw new InvalidOperationException(ReadError(response));
+        // Preserve typed business failures and the legacy payload for the Admin UI.
         if (typeof(TResponse) == typeof(JsonElement))
             return (TResponse)(object)response.Data.Clone();
         TResponse? value = response.Data.Deserialize<TResponse>(JsonOptions);
@@ -127,14 +130,16 @@ internal sealed class TcpServerGateway : IServerGateway
 
     private static string ReadError(NetworkMessage response)
     {
-        string code = "UNKNOWN";
-        string message = "Server đã từ chối yêu cầu.";
+        string code = response.ErrorCode ?? "UNKNOWN";
+        string message = response.Message ?? "Server đã từ chối yêu cầu.";
         if (response.Data.ValueKind == JsonValueKind.Object)
         {
-            if (response.Data.TryGetProperty("code", out JsonElement codeElement))
-                code = codeElement.ToString();
-            if (response.Data.TryGetProperty("message", out JsonElement messageElement))
-                message = messageElement.ToString();
+            // Keep E001 handling for existing Server and UI compatibility.
+            string? legacy = ResponseMetadata.ReadString(response.Data, "code");
+            if (legacy == "E001") code = legacy;
+            else if (response.ErrorCode is null && legacy is not null) code = legacy;
+            if (response.Message is null)
+                message = ResponseMetadata.ReadString(response.Data, "message") ?? message;
         }
         return code == "E001" ? "Server chưa triển khai lệnh này (E001)." : $"{message} ({code})";
     }
