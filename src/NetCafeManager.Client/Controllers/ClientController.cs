@@ -194,7 +194,7 @@ internal sealed partial class ClientController
     {
         foreach (Button button in _buttons)
         {
-            button.Enabled = !_busy;
+            button.Enabled = !_busy && !_isClosing;
         }
 
         bool connected = _connectionState == ConnectionState.Connected &&
@@ -202,7 +202,11 @@ internal sealed partial class ClientController
                          _machineVerified;
         bool reconnecting = _connectionState is ConnectionState.Reconnecting or
             ConnectionState.Connecting;
-        bool canUseSession = connected && _authenticated && _activeSession is not null;
+        bool canUseSession = connected &&
+                           _authenticated &&
+                           _activeSession is not null &&
+                           !_remoteLocked &&
+                           !_isClosing;
 
         // Không đổi cấu hình giữa lúc handshake/reconnect đang sử dụng dữ liệu này.
         bool canEditSettings = !_busy && !reconnecting && !_authenticated && !_isClosing;
@@ -239,7 +243,29 @@ internal sealed partial class ClientController
         // Apply OTP-specific restrictions after the general button loop.
         RefreshRegistrationOtpUi();
         if (_loginPage.LoginButton is not null)
-            _loginPage.LoginButton.Enabled = !_busy && connected && !_authenticated && !_remoteLocked;
+        {
+            _loginPage.LoginButton.Enabled =
+                !_busy &&
+                connected &&
+                !_authenticated &&
+                !_remoteLocked &&
+                !_isClosing &&
+                !reconnecting;
+        }
+        bool canEnterCredentials =
+            connected &&
+            !_busy &&
+            !_authenticated &&
+            !_remoteLocked &&
+            !_isClosing &&
+            !reconnecting;
+
+        _loginPage.UsernameInput.Enabled =
+            canEnterCredentials;
+
+        _loginPage.PasswordInput.Enabled =
+            canEnterCredentials;
+
         if (_clientPage.PurchaseButton is not null)
             _clientPage.PurchaseButton.Enabled = !_busy && canUseSession;
         if (_clientPage.RefreshProductsButton is not null)
