@@ -17,30 +17,49 @@ namespace NetCafeManager.Client.Controllers;
 
 internal sealed partial class ClientController
 {
-    private async Task ProcessHeartbeatAcknowledgementAsync(
+
+    private Task ProcessHeartbeatAcknowledgementAsync(
         IServerGateway source,
         MachineHeartbeatAck acknowledgement)
     {
-        if (_isClosing || !ReferenceEquals(_client, source))
+        return ProcessRemoteCommandAsync(
+            source,
+            acknowledgement.PendingCommand,
+            acknowledgement.ComputerStatus);
+    }
+
+    private async Task ProcessRemoteCommandAsync(
+        IServerGateway source,
+        PendingRemoteCommand? command,
+        string? computerStatus)
+    {
+        if (_isClosing ||
+            !ReferenceEquals(_client, source))
         {
             return;
         }
 
-        if (acknowledgement.ComputerStatus is { } status)
+        if (computerStatus is { } status)
         {
             bool wasLocked = _remoteLocked;
-            _remoteLocked = status == ComputerStatuses.Locked;
+
+            _remoteLocked =
+                status == ComputerStatuses.Locked;
+
             if (wasLocked != _remoteLocked)
             {
                 UpdateButtonStates();
+
                 if (!_remoteLocked)
                 {
-                    SetStatus("Máy đã được quản trị viên mở khóa.", success: true);
+                    SetStatus(
+                        "Máy đã được quản trị viên mở khóa.",
+                        success: true);
                 }
             }
         }
 
-        if (acknowledgement.PendingCommand is not { } command ||
+        if (command is null ||
             !_remoteCommandsInProgress.Add(command.CommandId))
         {
             return;
@@ -48,13 +67,17 @@ internal sealed partial class ClientController
 
         try
         {
-            await ExecuteRemoteCommandAsync(source, command);
+            await ExecuteRemoteCommandAsync(
+                source,
+                command);
         }
         finally
         {
-            _remoteCommandsInProgress.Remove(command.CommandId);
+            _remoteCommandsInProgress.Remove(
+                command.CommandId);
         }
     }
+
 
     private async Task ExecuteRemoteCommandAsync(
         IServerGateway source,

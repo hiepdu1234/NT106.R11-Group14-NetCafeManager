@@ -5,6 +5,9 @@ public static class NetworkMessageTypes
     public const string MachineHandshakeBegin = "MACHINE_HANDSHAKE_BEGIN";
     public const string MachineHandshakeComplete = "MACHINE_HANDSHAKE_COMPLETE";
     public const string MachineHeartbeat = "MACHINE_HEARTBEAT";
+
+    public const string MachineRemoteCommandPoll =
+    "MACHINE_REMOTE_COMMAND_POLL";
     public const string MachineRemoteCommandResult = "MACHINE_REMOTE_COMMAND_RESULT";
 
     public const string AuthLogin = "AUTH_LOGIN";
