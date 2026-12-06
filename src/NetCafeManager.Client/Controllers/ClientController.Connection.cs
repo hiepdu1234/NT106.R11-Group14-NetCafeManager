@@ -299,23 +299,38 @@ internal sealed partial class ClientController
         SetConnectionState(ConnectionState.Disconnected);
     }
 
+
+
     internal Task StartReconnectAsync(
         IServerGateway? failedClient,
         bool automatic)
     {
-        if (_isClosing || _applicationLifetime.IsCancellationRequested)
+        if (_isClosing ||
+            _applicationLifetime.IsCancellationRequested)
         {
             return Task.CompletedTask;
         }
 
-        if (Interlocked.CompareExchange(ref _reconnectInProgress, 1, 0) != 0)
+        if (failedClient is not null &&
+            !ReferenceEquals(_client, failedClient))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (Interlocked.CompareExchange(
+                ref _reconnectInProgress, 1, 0) != 0)
         {
             return _reconnectTask ?? Task.CompletedTask;
         }
 
-        _reconnectTask = ReconnectCoreAsync(failedClient, automatic);
+        _reconnectTask = ReconnectCoreAsync(
+            failedClient,
+            automatic);
+
         return _reconnectTask;
     }
+
+
 
     private async Task ReconnectCoreAsync(
         IServerGateway? failedClient,
