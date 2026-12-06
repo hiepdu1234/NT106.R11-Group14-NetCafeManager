@@ -402,6 +402,10 @@ internal sealed partial class ClientController
 
                     SetConnectionState(ConnectionState.Connected);
                     ShowPage("login");
+                    if (_client is { } connectedGateway)
+                    {
+                        StartCommandPolling(connectedGateway);
+                    }
                     SetStatus(
                         $"Đã kết nối lại và xác thực máy {verified.MachineName}. " +
                         "Vui lòng đăng nhập lại để tạo phiên mới.",
@@ -491,6 +495,9 @@ internal sealed partial class ClientController
         {
             UpdateButtonStates();
         }
+
+        // Dừng Polling trước khi giải phóng Gateway.
+        await StopCommandPollingAsync();
 
         // Giải phóng Gateway sau khi vô hiệu hóa phiên cũ.
         if (current is not null)
@@ -652,6 +659,11 @@ internal sealed partial class ClientController
             VerifiedMachine verified = await ConnectAndHandshakeAsync(timeout.Token);
             SetConnectionState(ConnectionState.Connected);
             ShowPage("login");
+            
+            if (_client is { } connectedGateway)
+            {
+                StartCommandPolling(connectedGateway);
+            }
             SetStatus(
                 $"Máy {verified.MachineName} đã xác thực. Có thể đăng nhập.",
                 success: true);
