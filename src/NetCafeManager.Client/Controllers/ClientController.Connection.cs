@@ -336,8 +336,21 @@ internal sealed partial class ClientController
             SetConnectionState(ConnectionState.Reconnecting);
 
             TimeSpan[] retryDelays = automatic
-                ? [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)]
-                : [TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+                ? [
+                    TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(2),
+                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(30)
+                ]
+                : [
+                    TimeSpan.Zero,
+                    TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(2),
+                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(30)
+                ];
 
             Exception? lastError = null;
             for (int attempt = 0; attempt < retryDelays.Length; attempt++)
@@ -354,7 +367,9 @@ internal sealed partial class ClientController
                 }
 
                 SetConnectionState(ConnectionState.Reconnecting);
-                SetStatus($"Đang kết nối lại với Server... lần thử {attempt + 1}/3");
+                SetStatus(
+                    $"Đang kết nối lại với Server... lần thử " +
+                    $"{attempt + 1}/{retryDelays.Length}");
 
                 using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken);
@@ -396,7 +411,10 @@ internal sealed partial class ClientController
 
             SetConnectionState(ConnectionState.Disconnected);
             DisplayConnection(DescribeConnectionFailure(lastError));
-            SetStatus("Không thể kết nối lại sau 3 lần thử. Kiểm tra cấu hình, Server và mạng rồi thử lại.", error: true);
+            SetStatus(
+                $"Không thể kết nối lại sau {retryDelays.Length} lần thử. " +
+                "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
+                error: true);
         }
         catch (OperationCanceledException)
             when (_applicationLifetime.IsCancellationRequested)
