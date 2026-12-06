@@ -47,10 +47,12 @@ internal sealed partial class ClientController
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            LoginResponse result = await SendResultAsync<LoginResponse>(
-                NetworkMessageTypes.AuthLogin,
-                new LoginRequest(username, password),
-                timeout.Token);
+            LoginResponse result =
+                await SendResultOnClientAsync<LoginResponse, LoginRequest>(
+                    source,
+                    NetworkMessageTypes.AuthLogin,
+                    new LoginRequest(username, password),
+                    timeout.Token);
             serverAccepted = result.IsSuccess;
             if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing)
                 throw new InvalidOperationException("Kết nối đã thay đổi. Hãy xác thực máy và đăng nhập lại.");
@@ -62,8 +64,12 @@ internal sealed partial class ClientController
                 return;
             }
 
-            if (result.User is null)
-                throw new InvalidDataException("Server không trả thông tin người dùng hợp lệ.");
+            if (result.User is null ||
+                string.IsNullOrWhiteSpace(result.SessionToken))
+            {
+                throw new InvalidDataException(
+                    "Server không trả thông tin xác thực hợp lệ.");
+            }
 
             string targetPage = result.User.Role switch
             {
@@ -76,7 +82,11 @@ internal sealed partial class ClientController
                 : WorkstationMode.Administration;
             if (SelectedMode() != requiredMode)
             {
-                await SendAsync(NetworkMessageTypes.AuthLogout, new { }, timeout.Token);
+                await SendOnClientAsync(
+                    source,
+                    NetworkMessageTypes.AuthLogout,
+                    new { },
+                    timeout.Token);
                 serverAccepted = false;
                 string modeName = requiredMode == WorkstationMode.Administration
                     ? "Máy quản trị"
@@ -89,8 +99,13 @@ internal sealed partial class ClientController
             if (result.User.Role == UserRole.Client)
             {
                 SessionResult<UsageSessionSummary> started =
-                    await SendResultAsync<SessionResult<UsageSessionSummary>>(
-                        NetworkMessageTypes.SessionStart, new { }, timeout.Token);
+                 await SendResultOnClientAsync<
+                     SessionResult<UsageSessionSummary>,
+                     object>(
+                     source,
+                     NetworkMessageTypes.SessionStart,
+                     new { },
+                     timeout.Token);
                 if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing)
                     throw new InvalidOperationException("Kết nối đã thay đổi trong lúc khởi tạo phiên.");
                 if (!started.IsSuccess || started.Value is null)

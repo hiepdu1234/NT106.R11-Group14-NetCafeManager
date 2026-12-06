@@ -451,31 +451,38 @@ internal sealed partial class ClientController
         }
     }
 
+
     private async Task<bool> ResetConnectionAsync(
         IServerGateway? expectedClient = null,
         bool updateConnectionState = true)
     {
         IServerGateway? current = _client;
-        if (expectedClient is not null && !ReferenceEquals(current, expectedClient))
+
+        if (expectedClient is not null &&
+            !ReferenceEquals(current, expectedClient))
         {
             return false;
         }
 
-        _adminPage.Dashboard.Clear();
         _client = null;
-        if (current is not null)
-        {
-            await ReleaseGatewayAsync(current);
-        }
 
+        // Vô hiệu hóa phiên xác thực cũ.
         _activeSession = null;
         _machineVerified = false;
         _authenticated = false;
         _balanceWarningShown = false;
+
+        // Xóa dữ liệu hiển thị của phiên cũ.
+        _adminPage.Dashboard.Clear();
+
+        _loginPage.PasswordInput.Clear();
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
         _adminPage.WelcomeLabel.Text = string.Empty;
-        _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
+
+        _machinePage.MachineStatusLabel.Text =
+            "Máy chưa được xác thực.";
+
         if (updateConnectionState)
         {
             SetConnectionState(ConnectionState.Disconnected);
@@ -484,8 +491,16 @@ internal sealed partial class ClientController
         {
             UpdateButtonStates();
         }
+
+        // Giải phóng Gateway sau khi vô hiệu hóa phiên cũ.
+        if (current is not null)
+        {
+            await ReleaseGatewayAsync(current);
+        }
+
         return true;
     }
+
 
     private void EnsureMachineVerified()
     {
