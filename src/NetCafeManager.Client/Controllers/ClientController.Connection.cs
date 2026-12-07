@@ -299,23 +299,38 @@ internal sealed partial class ClientController
         SetConnectionState(ConnectionState.Disconnected);
     }
 
+
+
     internal Task StartReconnectAsync(
         IServerGateway? failedClient,
         bool automatic)
     {
-        if (_isClosing || _applicationLifetime.IsCancellationRequested)
+        if (_isClosing ||
+            _applicationLifetime.IsCancellationRequested)
         {
             return Task.CompletedTask;
         }
 
-        if (Interlocked.CompareExchange(ref _reconnectInProgress, 1, 0) != 0)
+        if (failedClient is not null &&
+            !ReferenceEquals(_client, failedClient))
+        {
+            return Task.CompletedTask;
+        }
+
+        if (Interlocked.CompareExchange(
+                ref _reconnectInProgress, 1, 0) != 0)
         {
             return _reconnectTask ?? Task.CompletedTask;
         }
 
-        _reconnectTask = ReconnectCoreAsync(failedClient, automatic);
+        _reconnectTask = ReconnectCoreAsync(
+            failedClient,
+            automatic);
+
         return _reconnectTask;
     }
+
+
 
     private async Task ReconnectCoreAsync(
         IServerGateway? failedClient,
@@ -336,8 +351,21 @@ internal sealed partial class ClientController
             SetConnectionState(ConnectionState.Reconnecting);
 
             TimeSpan[] retryDelays = automatic
-                ? [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)]
-                : [TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)];
+                ? [
+                    TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(2),
+                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(30)
+                ]
+                : [
+                    TimeSpan.Zero,
+                    TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(2),
+                    TimeSpan.FromSeconds(5),
+                    TimeSpan.FromSeconds(10),
+                    TimeSpan.FromSeconds(30)
+                ];
 
             Exception? lastError = null;
             for (int attempt = 0; attempt < retryDelays.Length; attempt++)
@@ -354,7 +382,9 @@ internal sealed partial class ClientController
                 }
 
                 SetConnectionState(ConnectionState.Reconnecting);
-                SetStatus($"Đang kết nối lại với Server... lần thử {attempt + 1}/3");
+                SetStatus(
+                    $"Đang kết nối lại với Server... lần thử " +
+                    $"{attempt + 1}/{retryDelays.Length}");
 
                 using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken);
@@ -372,6 +402,10 @@ internal sealed partial class ClientController
 
                     SetConnectionState(ConnectionState.Connected);
                     ShowPage("login");
+                    if (_client is { } connectedGateway)
+                    {
+                        StartCommandPolling(connectedGateway);
+                    }
                     SetStatus(
                         $"Đã kết nối lại và xác thực máy {verified.MachineName}. " +
                         "Vui lòng đăng nhập lại để tạo phiên mới.",
@@ -396,7 +430,10 @@ internal sealed partial class ClientController
 
             SetConnectionState(ConnectionState.Disconnected);
             DisplayConnection(DescribeConnectionFailure(lastError));
-            SetStatus("Không thể kết nối lại sau 3 lần thử. Kiểm tra cấu hình, Server và mạng rồi thử lại.", error: true);
+            SetStatus(
+                $"Không thể kết nối lại sau {retryDelays.Length} lần thử. " +
+                "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
+                error: true);
         }
         catch (OperationCanceledException)
             when (_applicationLifetime.IsCancellationRequested)
@@ -418,31 +455,38 @@ internal sealed partial class ClientController
         }
     }
 
+
     private async Task<bool> ResetConnectionAsync(
         IServerGateway? expectedClient = null,
         bool updateConnectionState = true)
     {
         IServerGateway? current = _client;
-        if (expectedClient is not null && !ReferenceEquals(current, expectedClient))
+
+        if (expectedClient is not null &&
+            !ReferenceEquals(current, expectedClient))
         {
             return false;
         }
 
-        _adminPage.Dashboard.Clear();
         _client = null;
-        if (current is not null)
-        {
-            await ReleaseGatewayAsync(current);
-        }
 
+        // Vô hiệu hóa phiên xác thực cũ.
         _activeSession = null;
         _machineVerified = false;
         _authenticated = false;
         _balanceWarningShown = false;
+
+        // Xóa dữ liệu hiển thị của phiên cũ.
+        _adminPage.Dashboard.Clear();
+
+        _loginPage.PasswordInput.Clear();
         _clientPage.WelcomeLabel.Text = string.Empty;
         _clientPage.SessionLabel.Text = string.Empty;
         _adminPage.WelcomeLabel.Text = string.Empty;
-        _machinePage.MachineStatusLabel.Text = "Máy chưa được xác thực.";
+
+        _machinePage.MachineStatusLabel.Text =
+            "Máy chưa được xác thực.";
+
         if (updateConnectionState)
         {
             SetConnectionState(ConnectionState.Disconnected);
@@ -451,8 +495,19 @@ internal sealed partial class ClientController
         {
             UpdateButtonStates();
         }
+
+        // Dừng Polling trước khi giải phóng Gateway.
+        await StopCommandPollingAsync();
+
+        // Giải phóng Gateway sau khi vô hiệu hóa phiên cũ.
+        if (current is not null)
+        {
+            await ReleaseGatewayAsync(current);
+        }
+
         return true;
     }
+
 
     private void EnsureMachineVerified()
     {
@@ -604,6 +659,11 @@ internal sealed partial class ClientController
             VerifiedMachine verified = await ConnectAndHandshakeAsync(timeout.Token);
             SetConnectionState(ConnectionState.Connected);
             ShowPage("login");
+            
+            if (_client is { } connectedGateway)
+            {
+                StartCommandPolling(connectedGateway);
+            }
             SetStatus(
                 $"Máy {verified.MachineName} đã xác thực. Có thể đăng nhập.",
                 success: true);

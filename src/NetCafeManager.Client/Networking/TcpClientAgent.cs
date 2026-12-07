@@ -186,27 +186,44 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         }
     }
 
+
     public void StartHeartbeat(string machineName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(machineName);
-        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        if (_stream is null)
+        lock (_disposeSync)
         {
-            throw new InvalidOperationException("Client chưa kết nối Server.");
-        }
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
 
-        if (Interlocked.CompareExchange(ref _heartbeatStarted, 1, 0) != 0)
-        {
-            throw new InvalidOperationException("Heartbeat đã được khởi động.");
-        }
+            if (_stream is null)
+            {
+                throw new InvalidOperationException(
+                    "Client chưa kết nối Server.");
+            }
 
-        var cancellation = new CancellationTokenSource();
-        _heartbeatCancellation = cancellation;
-        _heartbeatTask = RunHeartbeatAsync(
-            machineName.Trim(),
-            cancellation.Token);
+            if (HasTransportFailed)
+            {
+                throw new InvalidOperationException(
+                    "Kết nối hiện tại đã gặp lỗi.");
+            }
+
+            if (Interlocked.CompareExchange(
+                    ref _heartbeatStarted, 1, 0) != 0)
+            {
+                throw new InvalidOperationException(
+                    "Heartbeat đã được khởi động.");
+            }
+
+            var cancellation = new CancellationTokenSource();
+
+            _heartbeatCancellation = cancellation;
+
+            _heartbeatTask = RunHeartbeatAsync(
+                machineName.Trim(),
+                cancellation.Token);
+        }
     }
+
 
     private async Task RunHeartbeatAsync(
         string machineName,
@@ -233,12 +250,12 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                 SessionResult<MachineHeartbeatAck>? result =
                     response.Data.Deserialize<SessionResult<MachineHeartbeatAck>>(
                         new JsonSerializerOptions(JsonSerializerDefaults.Web));
-
                 if (response.Type != NetworkMessageTypes.CommandResult ||
-                    result?.IsSuccess != true)
+                    result?.IsSuccess != true ||
+                    result.Value is null)
                 {
                     throw new InvalidDataException(
-                        result?.Message ?? "Server từ chối heartbeat.");
+                        "Phản hồi Heartbeat từ Server không hợp lệ.");
                 }
 
                 if (result.Value is { } acknowledgement)

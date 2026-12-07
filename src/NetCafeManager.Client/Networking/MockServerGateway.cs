@@ -139,6 +139,14 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                 return PasswordResetResponse.Failure("MOCK_UNSUPPORTED", "Mock không gửi email hoặc đặt lại mật khẩu thật. Kiểm thử chức năng này bằng TCP demo.");
         }
         if (!_verified) throw new InvalidOperationException("Mock: máy chưa xác thực.");
+        if (type == NetworkMessageTypes.MachineRemoteCommandPoll)
+        {
+            return SessionResult<RemoteCommandPollResponse>.Success(
+                new RemoteCommandPollResponse(
+                    PendingCommand: null,
+                    ComputerStatus: ComputerStatuses.Available),
+                "Mock: không có lệnh đang chờ.");
+        }
         switch (type)
         {
             case NetworkMessageTypes.AuthLogin:

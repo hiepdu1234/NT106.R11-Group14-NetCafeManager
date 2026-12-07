@@ -17,30 +17,49 @@ namespace NetCafeManager.Client.Controllers;
 
 internal sealed partial class ClientController
 {
-    private async Task ProcessHeartbeatAcknowledgementAsync(
+
+    private Task ProcessHeartbeatAcknowledgementAsync(
         IServerGateway source,
         MachineHeartbeatAck acknowledgement)
     {
-        if (_isClosing || !ReferenceEquals(_client, source))
+        return ProcessRemoteCommandAsync(
+            source,
+            acknowledgement.PendingCommand,
+            acknowledgement.ComputerStatus);
+    }
+
+    private async Task ProcessRemoteCommandAsync(
+        IServerGateway source,
+        PendingRemoteCommand? command,
+        string? computerStatus)
+    {
+        if (_isClosing ||
+            !ReferenceEquals(_client, source))
         {
             return;
         }
 
-        if (acknowledgement.ComputerStatus is { } status)
+        if (computerStatus is { } status)
         {
             bool wasLocked = _remoteLocked;
-            _remoteLocked = status == ComputerStatuses.Locked;
+
+            _remoteLocked =
+                status == ComputerStatuses.Locked;
+
             if (wasLocked != _remoteLocked)
             {
                 UpdateButtonStates();
+
                 if (!_remoteLocked)
                 {
-                    SetStatus("Máy đã được quản trị viên mở khóa.", success: true);
+                    SetStatus(
+                        "Máy đã được quản trị viên mở khóa.",
+                        success: true);
                 }
             }
         }
 
-        if (acknowledgement.PendingCommand is not { } command ||
+        if (command is null ||
             !_remoteCommandsInProgress.Add(command.CommandId))
         {
             return;
@@ -48,49 +67,135 @@ internal sealed partial class ClientController
 
         try
         {
-            await ExecuteRemoteCommandAsync(source, command);
+            await ExecuteRemoteCommandAsync(
+                source,
+                command);
         }
         finally
         {
-            _remoteCommandsInProgress.Remove(command.CommandId);
+            _remoteCommandsInProgress.Remove(
+                command.CommandId);
         }
     }
+
+
+    private async Task<bool> SendRemoteCommandResultAsync(
+        IServerGateway source,
+        RemoteCommandResultRequest acknowledgement)
+    {
+        if (_isClosing ||
+            !ReferenceEquals(_client, source) ||
+            source.State != ConnectionState.Connected)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var timeout =
+                new CancellationTokenSource(
+                    TimeSpan.FromSeconds(10));
+
+            SessionResult<RemoteCommandSummary> result =
+                await SendResultOnClientAsync<
+                    SessionResult<RemoteCommandSummary>,
+                    RemoteCommandResultRequest>(
+                        source,
+                        NetworkMessageTypes.MachineRemoteCommandResult,
+                        acknowledgement,
+                        timeout.Token);
+
+            if (!result.IsSuccess ||
+                result.Value is not { } summary ||
+                summary.CommandId != acknowledgement.CommandId)
+            {
+                return false;
+            }
+
+            return summary.Status is
+                RemoteCommandStatuses.Succeeded or
+                RemoteCommandStatuses.Failed;
+        }
+        catch (Exception)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "Remote command ACK not confirmed.");
+
+            return false;
+        }
+    }
+
 
     private async Task ExecuteRemoteCommandAsync(
         IServerGateway source,
         PendingRemoteCommand command)
     {
+        if (_isClosing ||
+            !ReferenceEquals(_client, source) ||
+            command.CommandId == Guid.Empty)
+        {
+            return;
+        }
+
+        // Lệnh đã được xử lý: chỉ gửi lại kết quả.
+        if (_remoteCommandResults.TryGetValue(
+                command.CommandId,
+                out var cachedResult))
+        {
+            await SendRemoteCommandResultAsync(
+                source,
+                cachedResult);
+
+            return;
+        }
+
         bool succeeded = false;
         string? errorCode = null;
+
         try
         {
-            if (command.CommandType is not RemoteCommandTypes.LockComputer and
-                not RemoteCommandTypes.LogoutComputer)
+            if (command.CommandType is not
+                    RemoteCommandTypes.LockComputer
+                and not RemoteCommandTypes.LogoutComputer)
             {
                 errorCode = "UNSUPPORTED";
             }
             else
             {
                 using var timeout =
-                    new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                if (_authenticated && _activeSession is not null)
+                    new CancellationTokenSource(
+                        TimeSpan.FromSeconds(20));
+
+                if (_authenticated &&
+                    _activeSession is not null)
                 {
                     SessionResult<UsageSessionSummary> ended =
                         await SendResultOnClientAsync<
                             SessionResult<UsageSessionSummary>,
                             EndUsageSessionRequest>(
-                            source,
-                            NetworkMessageTypes.SessionEnd,
-                            new EndUsageSessionRequest(
-                                _activeSession.SessionId,
-                                command.CommandType == RemoteCommandTypes.LockComputer
-                                    ? "KhoaTuXa"
-                                    : "DangXuatTuXa"),
-                            timeout.Token);
+                                source,
+                                NetworkMessageTypes.SessionEnd,
+                                new EndUsageSessionRequest(
+                                    _activeSession.SessionId,
+                                    command.CommandType ==
+                                        RemoteCommandTypes.LockComputer
+                                        ? "KhoaTuXa"
+                                        : "DangXuatTuXa"),
+                                timeout.Token);
+
+                    if (_isClosing ||
+                        !ReferenceEquals(_client, source))
+                    {
+                        throw new InvalidOperationException(
+                            "Kết nối đã thay đổi.");
+                    }
+
                     if (!ended.IsSuccess)
                     {
-                        throw new InvalidOperationException(ended.Message);
+                        throw new InvalidOperationException(
+                            ended.Message);
                     }
+
                     _activeSession = null;
                 }
 
@@ -101,65 +206,73 @@ internal sealed partial class ClientController
                         NetworkMessageTypes.AuthLogout,
                         new { },
                         timeout.Token);
+
+                    if (_isClosing ||
+                        !ReferenceEquals(_client, source))
+                    {
+                        throw new InvalidOperationException(
+                            "Kết nối đã thay đổi.");
+                    }
+
                     _authenticated = false;
                 }
+
                 succeeded = true;
             }
         }
-        catch
+        catch (Exception)
         {
             errorCode = "CLIENTERR";
         }
 
-        try
+        // Lưu kết quả trước khi gửi ACK.
+        var acknowledgement =
+            new RemoteCommandResultRequest(
+                command.CommandId,
+                succeeded,
+                errorCode);
+
+        _remoteCommandResults[command.CommandId] =
+            acknowledgement;
+
+        // Chỉ cập nhật UI của đúng kết nối hiện tại.
+        if (succeeded &&
+            !_isClosing &&
+            ReferenceEquals(_client, source))
         {
-            using var timeout =
-                new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            SessionResult<RemoteCommandSummary> result =
-                await SendResultOnClientAsync<
-                    SessionResult<RemoteCommandSummary>,
-                    RemoteCommandResultRequest>(
-                    source,
-                    NetworkMessageTypes.MachineRemoteCommandResult,
-                    new RemoteCommandResultRequest(
-                        command.CommandId,
-                        succeeded,
-                        errorCode),
-                    timeout.Token);
-            if (!result.IsSuccess)
+            _clientPage.WelcomeLabel.Text = string.Empty;
+            _clientPage.SessionLabel.Text = string.Empty;
+            _adminPage.WelcomeLabel.Text = string.Empty;
+            _adminPage.Dashboard.Clear();
+
+            if (command.CommandType ==
+                RemoteCommandTypes.LockComputer)
             {
-                return;
+                _remoteLocked = true;
             }
-        }
-        catch
-        {
-            // The next heartbeat retries if the Server did not store the result.
-            return;
+
+            ShowPage("login");
+            UpdateButtonStates();
+
+            SetStatus(
+                "Đã xử lý lệnh tại Client. " +
+                "Đang xác nhận kết quả với Server.");
         }
 
-        if (!succeeded || !ReferenceEquals(_client, source))
-        {
-            return;
-        }
+        // Nếu ACK thất bại, giữ kết quả trong cache.
+        // Khi nhận lại CommandId, chỉ gửi lại ACK.
+        bool confirmed =
+            await SendRemoteCommandResultAsync(
+                source,
+                acknowledgement);
 
-        _clientPage.WelcomeLabel.Text = string.Empty;
-        _clientPage.SessionLabel.Text = string.Empty;
-        _adminPage.WelcomeLabel.Text = string.Empty;
-        _adminPage.Dashboard.Clear();
-        ShowPage("login");
-        _remoteLocked = command.CommandType == RemoteCommandTypes.LockComputer;
-        UpdateButtonStates();
-        string message = _remoteLocked
-            ? "Máy đã bị quản trị viên khóa từ xa."
-            : "Quản trị viên đã kết thúc phiên và đăng xuất máy.";
-        SetStatus(message, error: _remoteLocked, success: !_remoteLocked);
-        MessageBox.Show(
-            _view,
-            message,
-            _remoteLocked ? "Máy đã bị khóa" : "Đã đăng xuất",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Information);
+        if (!confirmed)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "Remote command result retained for retry.");
+        }
     }
+
 
     private void HandleBalanceStatusChanged(
         IServerGateway source,

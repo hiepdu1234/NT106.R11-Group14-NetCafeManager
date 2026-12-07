@@ -2,8 +2,11 @@ namespace NetCafeManager.Shared.Sessions;
 
 public static class HeartbeatDefaults
 {
-    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
-    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan Interval =
+        TimeSpan.FromSeconds(30);
+
+    public static readonly TimeSpan Timeout =
+        TimeSpan.FromSeconds(90);
 }
 
 public sealed record MachineHeartbeatRequest(DateTimeOffset SentAt);
