@@ -40,8 +40,9 @@ internal sealed partial class ClientController
     private bool _balanceWarningShown;
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
-    
-    
+    private readonly Dictionary<Guid, RemoteCommandResultRequest>
+    _remoteCommandResults = [];
+
     private bool _busy;
     private RecoveryStage _recoveryStage;
     private readonly MainForm _view;
