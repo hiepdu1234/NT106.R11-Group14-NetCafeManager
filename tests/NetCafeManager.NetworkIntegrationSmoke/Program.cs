@@ -139,10 +139,11 @@ try
     SessionResult<MachineHeartbeatAck> heartbeat =
         Deserialize<SessionResult<MachineHeartbeatAck>>(heartbeatResponse);
     Require(
-        heartbeat.IsSuccess &&
-        heartbeat.Value?.NextHeartbeatAfterSeconds == 5 &&
-        context.LastHeartbeatReceivedAt == clock.GetUtcNow(),
-        "Server phai ACK heartbeat va cap nhat moc thoi gian tren ket noi.");
+       heartbeat.IsSuccess &&
+       heartbeat.Value?.NextHeartbeatAfterSeconds ==
+           (int)HeartbeatDefaults.Interval.TotalSeconds &&
+       context.LastHeartbeatReceivedAt == clock.GetUtcNow(),
+       "Server phai ACK heartbeat va cap nhat moc thoi gian tren ket noi.");
 
     var secondVerified = new VerifiedMachine(
         secondComputer.Id,
@@ -156,11 +157,13 @@ try
         parallelHeartbeats.All(result => result.IsSuccess),
         "Hai may tram phai cap nhat heartbeat doc lap khi chay dong thoi.");
     Require(
-        HeartbeatTimeoutPolicy.IsTimedOut(
-            context.LastHeartbeatReceivedAt,
-            clock.GetUtcNow().AddSeconds(16),
-            HeartbeatDefaults.Timeout),
-        "Ket noi phai bi xem la timeout sau hon 15 giay khong co heartbeat.");
+       HeartbeatTimeoutPolicy.IsTimedOut(
+           context.LastHeartbeatReceivedAt,
+           clock.GetUtcNow()
+               .Add(HeartbeatDefaults.Timeout)
+               .AddSeconds(1),
+           HeartbeatDefaults.Timeout),
+       "Ket noi phai bi xem la timeout khi vuot qua Heartbeat Timeout.");
     await heartbeatService.MarkDisconnectedAsync(secondVerified);
     await using (var db = new NetCafeDbContext(options))
     {
