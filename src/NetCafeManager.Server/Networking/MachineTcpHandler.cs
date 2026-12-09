@@ -14,13 +14,15 @@ public sealed class MachineTcpHandler
     private readonly MachineHandshakeService _handshakes;
     private readonly MachineHeartbeatService _heartbeats;
     private readonly SessionTcpHandler? _sessions;
-    private readonly RemoteCommandService? _remoteCommands;
+    private readonly IRemoteCommandDispatcher? _remoteCommands;
+    private readonly TimeProvider _clock;
 
     public MachineTcpHandler(
         MachineHandshakeService handshakes,
         MachineHeartbeatService heartbeats,
         SessionTcpHandler? sessions = null,
-        RemoteCommandService? remoteCommands = null)
+        IRemoteCommandDispatcher? remoteCommands = null,
+        TimeProvider? timeProvider = null)
     {
         _handshakes = handshakes
             ?? throw new ArgumentNullException(nameof(handshakes));
@@ -28,6 +30,7 @@ public sealed class MachineTcpHandler
             ?? throw new ArgumentNullException(nameof(heartbeats));
         _sessions = sessions;
         _remoteCommands = remoteCommands;
+        _clock = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<NetworkMessage?> HandleAsync(
@@ -51,6 +54,8 @@ public sealed class MachineTcpHandler
                     cancellationToken),
             NetworkMessageTypes.MachineHeartbeat =>
                 await HeartbeatAsync(request, context, cancellationToken),
+            NetworkMessageTypes.MachineRemoteCommandPoll =>
+                await RemoteCommandPollAsync(request, context, cancellationToken),
             NetworkMessageTypes.MachineRemoteCommandResult =>
                 await RemoteCommandResultAsync(request, context, cancellationToken),
             _ => null
@@ -193,6 +198,33 @@ public sealed class MachineTcpHandler
             }
         }
 
+        return NetworkResponseFactory.Result(request, result);
+    }
+
+    private async Task<NetworkMessage> RemoteCommandPollAsync(
+        NetworkMessage request,
+        TcpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        if (context.VerifiedMachine is not { } machine || _remoteCommands is null)
+            return NetworkResponseFactory.Error(request, "COMMAND_MACHINE_REQUIRED",
+                "Machine handshake is required before polling commands.");
+        if (context.HeartbeatTimedOut || machine.ExpiresAt <= _clock.GetUtcNow())
+            return NetworkResponseFactory.Error(request, "COMMAND_VERIFICATION_EXPIRED",
+                "Machine verification has expired. Reconnect and authenticate the machine.");
+
+        try
+        {
+            if (request.Data.ValueKind != JsonValueKind.Object ||
+                request.Data.Deserialize<RemoteCommandPollRequest>(JsonOptions) is null)
+                return InvalidRequest(request);
+        }
+        catch (JsonException) { return InvalidRequest(request); }
+
+        // Identity comes only from the handshake context, never machineId in
+        // the envelope or the client's timestamp. Do not mark a heartbeat here.
+        SessionResult<RemoteCommandPollResponse> result =
+            await _remoteCommands.PollAsync(machine, cancellationToken);
         return NetworkResponseFactory.Result(request, result);
     }
 

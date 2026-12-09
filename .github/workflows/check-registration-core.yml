@@ -1,0 +1,40 @@
+name: Check Hiep registration and server security
+on:
+  pull_request:
+    paths:
+      - 'src/NetCafeManager.Server/Authentication/**'
+      - 'src/NetCafeManager.Server/Networking/**'
+      - 'src/NetCafeManager.Server/Machines/**'
+      - 'src/NetCafeManager.Server/Properties/**'
+      - 'src/NetCafeManager.Shared/Authentication/**'
+      - 'src/NetCafeManager.Shared/Networking/**'
+      - 'src/NetCafeManager.Shared/Sessions/**'
+      - 'src/NetCafeManager.Shared/Security/**'
+      - 'src/NetCafeManager.Infrastructure/Security/**'
+      - 'tests/NetCafeManager.RegistrationSmoke/**'
+      - 'tests/NetCafeManager.HiepServerSmoke/**'
+      - 'tests/NetCafeManager.NetworkResilienceSmoke/**'
+      - '.github/workflows/check-registration-core.yml'
+      - 'Directory.Build.props'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registration-core:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run registration core tests (no SQL or SMTP required)
+        run: dotnet run --project tests/NetCafeManager.RegistrationSmoke --configuration Release -p:BuildInParallel=false
+      - name: Run server authentication, polling and TCP registration tests
+        run: dotnet run --project tests/NetCafeManager.HiepServerSmoke --configuration Release -p:BuildInParallel=false
+      - name: Run TCP resilience regression tests
+        run: dotnet run --project tests/NetCafeManager.NetworkResilienceSmoke --configuration Release -p:BuildInParallel=false
+

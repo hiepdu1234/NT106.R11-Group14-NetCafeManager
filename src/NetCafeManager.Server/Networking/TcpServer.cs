@@ -19,6 +19,7 @@ internal sealed class TcpServer
     private readonly PasswordResetTcpHandler? _passwordResetHandler;
     private readonly ProductPurchaseTcpHandler? _productPurchaseHandler;
     private readonly AdminOperationsTcpHandler? _adminOperationsHandler;
+    private readonly RegistrationTcpHandler? _registrationHandler;
     private readonly X509Certificate2? _serverCertificate;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _heartbeatTimeout;
@@ -43,7 +44,8 @@ internal sealed class TcpServer
         TimeProvider? timeProvider = null,
         TimeSpan? heartbeatTimeout = null,
         TimeSpan? heartbeatCheckInterval = null,
-        Func<TcpConnectionContext>? connectionContextFactory = null)
+        Func<TcpConnectionContext>? connectionContextFactory = null,
+        RegistrationTcpHandler? registrationHandler = null)
     {
         _listener = new TcpListener(ipAddress, port);
         _authHandler = authHandler;
@@ -52,9 +54,10 @@ internal sealed class TcpServer
         _passwordResetHandler = passwordResetHandler;
         _productPurchaseHandler = productPurchaseHandler;
         _adminOperationsHandler = adminOperationsHandler;
+        _registrationHandler = registrationHandler;
         _serverCertificate = serverCertificate;
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _heartbeatTimeout = heartbeatTimeout ?? HeartbeatDefaults.Timeout;
+        _heartbeatTimeout = heartbeatTimeout ?? HeartbeatDefaults.EffectiveTimeout;
         _heartbeatCheckInterval = heartbeatCheckInterval
             ?? TimeSpan.FromSeconds(1);
         _connectionContextFactory = connectionContextFactory
@@ -315,6 +318,11 @@ internal sealed class TcpServer
                 context,
                 remoteIpAddress,
                 cancellationToken);
+        }
+
+        if (response is null && _registrationHandler is not null)
+        {
+            response = await _registrationHandler.HandleAsync(request, context, cancellationToken);
         }
 
         if (response is null && _passwordResetHandler is not null)
