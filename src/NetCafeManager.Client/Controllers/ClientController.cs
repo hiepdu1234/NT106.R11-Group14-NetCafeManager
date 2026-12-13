@@ -138,6 +138,7 @@ internal sealed partial class ClientController
         // phai xac minh OTP lai; khong giu trang thai cu.
         _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
         RegistrationOtpPage.ClockTick += (_, _) => RefreshRegistrationOtpUi();
+        InitializeHeartbeatDisplay();
 
     }
 

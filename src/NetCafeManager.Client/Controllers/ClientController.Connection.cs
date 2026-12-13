@@ -468,6 +468,8 @@ internal sealed partial class ClientController
             return false;
         }
 
+        StopHeartbeatDisplay();
+
         _client = null;
 
         // Vô hiệu hóa phiên xác thực cũ.
@@ -606,6 +608,9 @@ internal sealed partial class ClientController
                 _settings.Save();
             }
             UpdateDeviceBadge();
+
+            StartHeartbeatDisplay();
+
             return completed.Value;
         }
         catch

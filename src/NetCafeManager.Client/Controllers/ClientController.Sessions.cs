@@ -22,6 +22,8 @@ internal sealed partial class ClientController
         IServerGateway source,
         MachineHeartbeatAck acknowledgement)
     {
+        RecordHeartbeatAcknowledgement(source);
+
         return ProcessRemoteCommandAsync(
             source,
             acknowledgement.PendingCommand,
