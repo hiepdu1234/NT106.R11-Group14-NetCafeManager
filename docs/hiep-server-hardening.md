@@ -2,6 +2,9 @@
 
 Nền: main `9005319b53587c5f9eaa5680fa8b15ec140fab5e`, ngày 09/12/2026.
 
+Bổ sung 13/12: [hiep-auth-production-setup.md](hiep-auth-production-setup.md)
+ghi cấu hình Production, điểm ghép SQL trong Program, SMTP TLS và kiểm tra ACK hết hạn.
+
 ## Thay đổi
 
 - Đưa Registration Core đã bàn giao trước đây vào repository: DTO, OTP HMAC,

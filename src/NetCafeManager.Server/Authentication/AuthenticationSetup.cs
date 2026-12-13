@@ -1,10 +1,12 @@
 using NetCafeManager.Infrastructure.Security;
+using NetCafeManager.Server.Authentication.Registration;
 
 namespace NetCafeManager.Server.Authentication;
 
 public sealed record AuthenticationServices(
     AuthenticationService Authentication,
-    PasswordResetService PasswordReset);
+    PasswordResetService PasswordReset,
+    RegistrationService? Registration = null);
 
 public static class AuthenticationSetup
 {
@@ -29,11 +31,15 @@ public static class AuthenticationSetup
         IPasswordResetCodeSender codeSender,
         byte[] otpHashSecret,
         TimeProvider? timeProvider = null,
-        int passwordHashIterations = Pbkdf2PasswordHasher.DefaultIterations)
+        int passwordHashIterations = Pbkdf2PasswordHasher.DefaultIterations,
+        IRegistrationRepository? registrationRepository = null,
+        IRegistrationCodeSender? registrationCodeSender = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(codeSender);
         ArgumentNullException.ThrowIfNull(otpHashSecret);
+        if ((registrationRepository is null) != (registrationCodeSender is null))
+            throw new ArgumentException("Registration repository and sender must be supplied together.");
 
         var sessions = new SessionManager();
         var passwordHasher = new Pbkdf2PasswordHasher(passwordHashIterations);
@@ -50,6 +56,9 @@ public static class AuthenticationSetup
             otpHashSecret,
             timeProvider);
 
-        return new AuthenticationServices(authentication, passwordReset);
+        RegistrationService? registration = registrationRepository is null ? null :
+            new RegistrationService(registrationRepository, registrationCodeSender!, passwordHasher,
+                otpHashSecret, timeProvider);
+        return new AuthenticationServices(authentication, passwordReset, registration);
     }
 }

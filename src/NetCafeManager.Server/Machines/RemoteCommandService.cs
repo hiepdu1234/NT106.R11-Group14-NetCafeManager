@@ -230,6 +230,9 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        if (machine.ExpiresAt <= _clock.GetUtcNow())
+            return SessionResult<RemoteCommandSummary>.Failure(
+                "COMMAND_VERIFICATION_EXPIRED", "Machine verification has expired.");
         if (request.CommandId == Guid.Empty)
         {
             return SessionResult<RemoteCommandSummary>.Failure(

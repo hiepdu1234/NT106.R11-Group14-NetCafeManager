@@ -12,13 +12,7 @@ public sealed class MailKitRegistrationCodeSender : IRegistrationCodeSender
     public MailKitRegistrationCodeSender(SmtpOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.Host);
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.FromEmail);
-        if (options.Port is < 1 or > 65535)
-            throw new ArgumentOutOfRangeException(nameof(options));
-        // Registration email must not silently downgrade to plaintext SMTP.
-        if (options.SecurityMode is not (SmtpSecurityMode.StartTls or SmtpSecurityMode.SslOnConnect))
-            throw new ArgumentException("Registration SMTP requires StartTls or SslOnConnect.", nameof(options));
+        SmtpOptionsValidator.ValidateForOtp(options);
     }
 
     public async Task SendAsync(

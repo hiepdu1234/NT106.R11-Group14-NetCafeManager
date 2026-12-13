@@ -13,6 +13,7 @@ on:
       - 'src/NetCafeManager.Infrastructure/Security/**'
       - 'tests/NetCafeManager.RegistrationSmoke/**'
       - 'tests/NetCafeManager.HiepServerSmoke/**'
+      - 'tests/NetCafeManager.AuthSetupSmoke/**'
       - 'tests/NetCafeManager.NetworkResilienceSmoke/**'
       - '.github/workflows/check-registration-core.yml'
       - 'Directory.Build.props'
@@ -35,6 +36,8 @@ jobs:
         run: dotnet run --project tests/NetCafeManager.RegistrationSmoke --configuration Release -p:BuildInParallel=false
       - name: Run server authentication, polling and TCP registration tests
         run: dotnet run --project tests/NetCafeManager.HiepServerSmoke --configuration Release -p:BuildInParallel=false
+      - name: Run production auth configuration, composition and SMTP TLS tests
+        run: dotnet run --project tests/NetCafeManager.AuthSetupSmoke --configuration Release -p:BuildInParallel=false
       - name: Run TCP resilience regression tests
         run: dotnet run --project tests/NetCafeManager.NetworkResilienceSmoke --configuration Release -p:BuildInParallel=false
 

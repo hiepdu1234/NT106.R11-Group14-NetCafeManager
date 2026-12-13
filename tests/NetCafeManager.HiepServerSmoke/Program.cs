@@ -202,6 +202,17 @@ Add("invalid poll payload and cancellation do not reach dispatcher", async () =>
         context, null, cancel.Token));
     Check(dispatcher.Polls == 0);
 });
+Add("expired and timed-out connections cannot acknowledge remote commands", async () =>
+{
+    var clock = new ManualClock(); var dispatcher = new TestDispatcher();
+    var handler = PollHandler(clock, dispatcher); var context = Context(clock);
+    NetworkMessage request = Request(NetworkMessageTypes.MachineRemoteCommandResult,
+        new RemoteCommandResultRequest(Guid.NewGuid(), true, null));
+    context.HeartbeatTimedOut = true;
+    Check(LegacyError(await handler.HandleAsync(request, context, null)) == "COMMAND_VERIFICATION_EXPIRED");
+    context.HeartbeatTimedOut = false; clock.Advance(TimeSpan.FromHours(1));
+    Check(LegacyError(await handler.HandleAsync(request, context, null)) == "COMMAND_VERIFICATION_EXPIRED");
+});
 Add("registration TCP rejects unverified, expired and logged-in contexts", async () =>
 {
     var f = new Fixture(); var handler = new RegistrationTcpHandler(f.Service, f.Clock);

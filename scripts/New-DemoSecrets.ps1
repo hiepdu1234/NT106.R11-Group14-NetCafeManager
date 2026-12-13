@@ -15,7 +15,7 @@
     [string]$SmtpFrom,
 
     [int]$SmtpPort = 587,
-    [ValidateSet("Auto", "StartTls", "SslOnConnect")]
+    [ValidateSet("StartTls", "SslOnConnect")]
     [string]$SmtpSecurity = "StartTls",
     [string]$ConnectionString = "Server=(localdb)\MSSQLLocalDB;Database=NetCafeManager;Trusted_Connection=True;TrustServerCertificate=True",
     [decimal]$HourlyRate = 10000,

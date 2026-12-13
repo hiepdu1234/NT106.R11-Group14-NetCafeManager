@@ -241,6 +241,10 @@ public sealed class MachineTcpHandler
                 "Máy trạm phải hoàn tất handshake trước khi trả kết quả lệnh.");
         }
 
+        if (context.HeartbeatTimedOut || context.VerifiedMachine.ExpiresAt <= _clock.GetUtcNow())
+            return NetworkResponseFactory.Error(request, "COMMAND_VERIFICATION_EXPIRED",
+                "Machine verification has expired. Reconnect and authenticate the machine.");
+
         RemoteCommandResultRequest? payload;
         try
         {

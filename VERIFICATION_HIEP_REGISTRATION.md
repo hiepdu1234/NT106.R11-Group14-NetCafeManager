@@ -4,7 +4,7 @@ Nền GitHub main: `9005319b53587c5f9eaa5680fa8b15ec140fab5e`.
 Môi trường local: Windows x64, SDK .NET 11.0.100, target .NET 8,
 runtime Microsoft.NETCore.App/WindowsDesktop.App 8.0.34.
 
-## Kết quả local
+## Kết quả local đợt 09/12
 
 | Kiểm tra | Kết quả |
 |---|---|
@@ -44,3 +44,19 @@ NuGet; workflow GitHub giữ NuGet audit mặc định.
 Kiểm tra toàn vẹn trước khi push: đối chiếu blob SHA với 223 file trên main.
 Chỉ có 9 file có sẵn được sửa, tất cả thuộc Server/Shared và SQL smoke cho Server;
 20 file mới thuộc core, tests, workflow và docs. Không sửa Client hoặc database/.
+
+## Bổ sung 13/12/2026
+
+- Solution Release: PASS, 0 warnings / 0 errors.
+- AuthSetupSmoke: 25/25 PASS, gồm CLI thật và 4 test SMTP socket loopback thực.
+- HiepServerSmoke: 22/22 PASS, bổ sung từ chối ACK khi context timeout/hết hạn.
+- RegistrationSmoke: 41/41 PASS.
+- NetworkResilienceSmoke: PASS.
+- Cả hai sender từ chối thiếu STARTTLS và chứng thư không tin cậy; không sửa trust
+  store hoặc gửi email ra ngoài trong quá trình test.
+- Tính hợp lệ cấu hình/điểm ghép được test với adapter test-only, không chứng minh
+  SQL repository đăng ký hoặc SMTP nhà cung cấp thật đã hoạt động.
+- NuGet audit tắt riêng ở restore local dùng cache; CI giữ cấu hình mặc định.
+
+Chi tiết và phần phụ thuộc: [docs/hiep-auth-production-setup.md](docs/hiep-auth-production-setup.md).
+Trạng thái CI theo commit hiện tại xem tại PR #49.
