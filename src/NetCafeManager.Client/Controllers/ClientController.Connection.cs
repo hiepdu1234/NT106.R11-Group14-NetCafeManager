@@ -472,6 +472,10 @@ internal sealed partial class ClientController
 
         _client = null;
 
+        if (_registrationActive)
+        {
+            ResetRegistration();
+        }
         // Vô hiệu hóa phiên xác thực cũ.
         _activeSession = null;
         _machineVerified = false;

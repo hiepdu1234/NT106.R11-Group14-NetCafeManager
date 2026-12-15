@@ -253,7 +253,9 @@ public sealed class MainForm : Form
         RegisterPage("login", _loginPage);
 
         _loginPage.RegistrationRequested += (_, _) => _controller.BeginRegistration();
-        _registrationPage.ContinueRequested += (_, _) => _controller.ContinueRegistration();
+        _registrationPage.ContinueRequested += async (_, _) =>
+            await _controller.ExecuteAsync(
+                _controller.ContinueRegistrationAsync);
         _registrationPage.BackRequested += (_, _) => ShowPage("login");
         _registrationOtpPage.VerifyRequested += (_, _) => _controller.VerifyRegistrationOtp();
         _registrationOtpPage.ResendRequested += (_, _) => _controller.ResendRegistrationOtp();

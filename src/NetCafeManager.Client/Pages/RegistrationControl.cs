@@ -14,6 +14,7 @@ internal sealed class RegistrationControl : UserControl
 
     public RegistrationControl()
     {
+        Dock = DockStyle.Fill;
         FullNameInput.MaxLength = 100;
         UsernameInput.MaxLength = 50;
         EmailInput.MaxLength = 255;

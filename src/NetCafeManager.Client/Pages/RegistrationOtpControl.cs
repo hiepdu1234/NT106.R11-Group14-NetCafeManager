@@ -10,9 +10,9 @@ internal sealed class RegistrationOtpControl : UserControl
     internal Label ResendCountdownLabel { get; } = Hint("");
     private readonly System.Windows.Forms.Timer _clock = new() { Interval = 250 };
     public event EventHandler? ClockTick;
-    internal TextBox OtpInput { get; } = NewTextBox("6 chữ số thử nghiệm");
-    internal Button VerifyButton { get; } = NewButton("Xác minh (Demo)", true);
-    internal Button ResendButton { get; } = NewButton("Gửi lại mã mô phỏng");
+    internal TextBox OtpInput { get; } = NewTextBox("Mã OTP gồm 6 chữ số");
+    internal Button VerifyButton { get; } = NewButton("Xác minh OTP", true);
+    internal Button ResendButton { get; } = NewButton("Gửi lại OTP");
     internal Button BackButton { get; } = NewButton("Quay lại đăng ký");
     public event EventHandler? VerifyRequested;
     public event EventHandler? ResendRequested;
