@@ -7,6 +7,8 @@ internal sealed partial class ClientController
 {
     private RegistrationControl RegistrationPage => _view.RegistrationPage;
     private RegistrationOtpControl RegistrationOtpPage => _view.RegistrationOtpPage;
+
+    private RegistrationPasswordControl RegistrationPasswordPage => _view.RegistrationPasswordPage;
     private bool _registrationActive;
 
     private int _registrationVersion;
@@ -15,6 +17,20 @@ internal sealed partial class ClientController
     private bool _registrationNeedsNewOtp;
     internal bool CanOpenRegistration => CanOpenLogin && !_authenticated && !_remoteLocked && !_isClosing;
 
+    internal bool CanOpenRegistrationPassword => RegistrationPasswordSecondsLeft() > 0;
+
+    private long RegistrationPasswordSecondsLeft()
+    {
+        var pending = _pendingRegistrationOtp;
+        if (!CanOpenRegistration || !_registrationActive || _registrationNeedsNewOtp ||
+            pending?.RegistrationId is not Guid id || id == Guid.Empty ||
+            pending.VerificationToken is not { Length: 64 } ||
+            pending.ExpiresAtUtc is not DateTimeOffset expires)
+            return 0;
+
+        return Math.Max(0L, (long)Math.Ceiling(
+            (expires - DateTimeOffset.UtcNow).TotalSeconds));
+    }
     internal void BeginRegistration()
     {
         if (!CanOpenRegistration || _busy) return;
@@ -127,7 +143,12 @@ internal sealed partial class ClientController
 
             return;
         }
-        _pendingRegistrationOtp = response;
+        _pendingRegistrationOtp = response with
+        {
+            VerificationToken = null
+        };
+
+        _registrationNeedsNewOtp = false;
 
         RegistrationOtpPage.OtpInput.Clear();
 
@@ -145,6 +166,46 @@ internal sealed partial class ClientController
         _errors.SetError(field, message);
         SetStatus(message, error: true);
         field.Focus();
+    }
+
+    internal bool RefreshRegistrationPasswordUi()
+    {
+        if (_isClosing || _view.IsDisposed || _view.Disposing ||
+            !RegistrationPasswordPage.Visible)
+            return false;
+
+        if (!_registrationActive || !CanOpenRegistration)
+        {
+            ShowPage("login");
+            return false;
+        }
+
+        long seconds = RegistrationPasswordSecondsLeft();
+        if (seconds == 0)
+        {
+            ClearPendingRegistrationOtp();
+            ShowPage("registration");
+            SetStatus("Hết hạn xác minh. Hãy yêu cầu mã OTP mới.", error: true);
+            return false;
+        }
+
+        RegistrationPasswordPage.ExpiryLabel.Text =
+            $"Còn {seconds / 60:00}:{seconds % 60:00} để hoàn tất đăng ký.";
+        return true;
+    }
+
+    internal void ValidateRegistrationPassword()
+    {
+        if (_busy || !RefreshRegistrationPasswordUi()) return;
+
+        _errors.Clear();
+        if (RegistrationPasswordPage.GetPasswordError() is { } error)
+        {
+            RegistrationError(error.Field, error.Message);
+            return;
+        }
+
+        SetStatus("Mật khẩu hợp lệ. Chưa gửi yêu cầu tạo tài khoản.");
     }
 
     internal void RefreshRegistrationOtpUi()
@@ -386,9 +447,9 @@ internal sealed partial class ClientController
             ExpiresAtUtc = deadline < expires ? deadline : expires
         };
 
-        SetStatus(
-            "Xác minh email thành công. Tài khoản chưa được tạo.",
-            success: true);
+        ShowPage("registration-password");
+        if (RefreshRegistrationPasswordUi())
+            SetStatus("Email đã được xác minh. Hãy tạo mật khẩu.", success: true);
     }
 
     internal void BackToRegistration()
@@ -404,7 +465,7 @@ internal sealed partial class ClientController
         _registrationVersion++;
         _pendingRegistrationOtp = null;
         _registrationNeedsNewOtp = false;
-
+        RegistrationPasswordPage.ClearForm();
         RegistrationOtpPage.OtpInput.Clear();
         RegistrationOtpPage.EmailLabel.Text = "";
         RegistrationOtpPage.AttemptLabel.Text = "";

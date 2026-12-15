@@ -57,6 +57,8 @@ public sealed class MainForm : Form
     private readonly LoginControl _loginPage = new();
     private readonly RegistrationControl _registrationPage = new();
     private readonly RegistrationOtpControl _registrationOtpPage = new();
+
+    private readonly RegistrationPasswordControl _registrationPasswordPage = new();
     private readonly RecoveryOtpControl _otpPage = new();
     private readonly ResetPasswordControl _resetPage = new();
     private readonly ClientDashboardControl _clientPage = new();
@@ -72,6 +74,8 @@ public sealed class MainForm : Form
     internal LoginControl LoginPage => _loginPage;
     internal RegistrationControl RegistrationPage => _registrationPage;
     internal RegistrationOtpControl RegistrationOtpPage => _registrationOtpPage;
+
+    internal RegistrationPasswordControl RegistrationPasswordPage => _registrationPasswordPage;
     internal RecoveryOtpControl OtpPage => _otpPage;
     internal ResetPasswordControl ResetPage => _resetPage;
     internal ClientDashboardControl ClientPage => _clientPage;
@@ -268,6 +272,22 @@ public sealed class MainForm : Form
             _registrationOtpPage.VerifyButton, _registrationOtpPage.ResendButton, _registrationOtpPage.BackButton });
         RegisterPage("registration", _registrationPage);
         RegisterPage("registration-otp", _registrationOtpPage);
+        RegisterPage("registration-password", _registrationPasswordPage);
+        _buttons.AddRange(new[]
+        {
+            _registrationPasswordPage.CompleteButton,
+            _registrationPasswordPage.BackButton,
+            _registrationPasswordPage.CancelRegistrationButton
+        });
+
+        _registrationPasswordPage.ClockTick += (_, _) =>
+            _controller.RefreshRegistrationPasswordUi();
+        _registrationPasswordPage.CompleteButton.Click += (_, _) =>
+            _controller.ValidateRegistrationPassword();
+        _registrationPasswordPage.BackButton.Click += (_, _) =>
+            _controller.BackToRegistration();
+        _registrationPasswordPage.CancelRegistrationButton.Click += (_, _) =>
+            ShowPage("login");
 
         _clientPage.PurchaseRequested += async (_, _) => await _controller.ExecuteAsync(_controller.PurchaseProductAsync);
         _clientPage.RefreshProductsRequested += async (_, _) => await _controller.ExecuteAsync(() => _controller.LoadProductsAsync());
@@ -343,10 +363,16 @@ public sealed class MainForm : Form
         // Cấu hình đã lưu không đồng nghĩa với máy đã được Server xác thực.
         if (key == "login" && !_controller.CanOpenLogin)
             key = "machine";
-        if ((key is "registration" or "registration-otp") && !_controller.CanOpenRegistration)
+        static bool IsRegistrationPage(string name) =>
+            name is "registration" or "registration-otp" or "registration-password";
+
+        if (IsRegistrationPage(key) && !_controller.CanOpenRegistration)
             key = "machine";
-        if ((_currentPage is "registration" or "registration-otp") &&
-            key is not ("registration" or "registration-otp"))
+
+        if (key == "registration-password" && !_controller.CanOpenRegistrationPassword)
+            key = "login";
+
+        if (IsRegistrationPage(_currentPage) && !IsRegistrationPage(key))
             _controller.ResetRegistration();
         // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
@@ -376,6 +402,7 @@ public sealed class MainForm : Form
             "login" => _loginPage.LoginButton,
             "registration" => _registrationPage.ContinueButton,
             "registration-otp" => _registrationOtpPage.VerifyButton,
+            "registration-password" => _registrationPasswordPage.CompleteButton,
             "client-dashboard" => _clientPage.LogoutButton,
             "admin-dashboard" => _adminPage.LogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
@@ -393,6 +420,7 @@ public sealed class MainForm : Form
                 "login" => _loginPage.UsernameInput,
                 "registration" => _registrationPage.FullNameInput,
                 "registration-otp" => _registrationOtpPage.OtpInput,
+                "registration-password" => _registrationPasswordPage.PasswordInput,
                 "forgot" => _forgotPage.IdentifierInput,
                 "otp" => _otpPage.OtpInput,
                 "reset" => _resetPage.NewPasswordInput,
