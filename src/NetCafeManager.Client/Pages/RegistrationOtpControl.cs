@@ -22,7 +22,9 @@ internal sealed class RegistrationOtpControl : UserControl
     {
         Dock = DockStyle.Fill;
         OtpInput.MaxLength = 6;
-        var page = NewPage("XÁC MINH ĐĂNG KÝ – DEMO", "Không có email thật. Mã thử nghiệm là 123456; hết hạn sau 2 phút.");
+        var page = NewPage(
+           "XÁC MINH EMAIL",
+           "Bước 2/3 - Nhập mã OTP nếu bạn đã nhận được email.");
         AddItem(page, EmailLabel);
         AddItem(page, AttemptLabel);
         AddItem(page, ExpiryLabel);

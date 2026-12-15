@@ -22,7 +22,7 @@ internal sealed class LoginControl : UserControl
     internal Button ForgotPasswordButton { get; } =
         NewButton("Quên mật khẩu?");
 
-    internal Button RegistrationButton { get; } = NewButton("Đăng ký tài khoản (Demo)");
+    internal Button RegistrationButton { get; } = NewButton("Đăng ký tài khoản");
 
     public event EventHandler? RegistrationRequested;
 
