@@ -257,8 +257,12 @@ public sealed class MainForm : Form
             await _controller.ExecuteAsync(
                 _controller.ContinueRegistrationAsync);
         _registrationPage.BackRequested += (_, _) => ShowPage("login");
-        _registrationOtpPage.VerifyRequested += (_, _) => _controller.VerifyRegistrationOtp();
-        _registrationOtpPage.ResendRequested += (_, _) => _controller.ResendRegistrationOtp();
+        _registrationOtpPage.VerifyRequested += async (_, _) =>
+       await _controller.ExecuteAsync(
+           _controller.VerifyRegistrationOtpAsync);
+        _registrationOtpPage.ResendRequested += async (_, _) =>
+            await _controller.ExecuteAsync(
+                _controller.ResendRegistrationOtpAsync);
         _registrationOtpPage.BackRequested += (_, _) => _controller.BackToRegistration();
         _buttons.AddRange(new[] { _registrationPage.ContinueButton, _registrationPage.BackButton,
             _registrationOtpPage.VerifyButton, _registrationOtpPage.ResendButton, _registrationOtpPage.BackButton });

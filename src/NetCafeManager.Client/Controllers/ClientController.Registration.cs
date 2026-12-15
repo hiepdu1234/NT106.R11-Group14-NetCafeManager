@@ -11,6 +11,8 @@ internal sealed partial class ClientController
 
     private int _registrationVersion;
     private RegistrationResponse? _pendingRegistrationOtp;
+
+    private bool _registrationNeedsNewOtp;
     internal bool CanOpenRegistration => CanOpenLogin && !_authenticated && !_remoteLocked && !_isClosing;
 
     internal void BeginRegistration()
@@ -110,11 +112,15 @@ internal sealed partial class ClientController
             return;
         }
         if (response.RegistrationId is not Guid id ||
-            id == Guid.Empty ||
-            response.ExpiresAtUtc is not DateTimeOffset expires ||
-            response.ResendAvailableAtUtc is not DateTimeOffset resend ||
-            resend > expires)
+          id == Guid.Empty ||
+          id == _pendingRegistrationOtp?.RegistrationId ||
+          response.ExpiresAtUtc is not DateTimeOffset expires ||
+          response.ResendAvailableAtUtc is not DateTimeOffset resend ||
+          resend > expires)
         {
+            if (_pendingRegistrationOtp is not null)
+                _registrationNeedsNewOtp = true;
+
             SetStatus(
                 "Phản hồi OTP thiếu dữ liệu hoặc mốc thời gian không hợp lệ.",
                 error: true);
@@ -145,15 +151,21 @@ internal sealed partial class ClientController
     {
         if (_view.IsDisposed || _view.Disposing) return;
 
-        RegistrationOtpPage.VerifyButton.Enabled = false;
-        RegistrationOtpPage.ResendButton.Enabled = false;
         var page = RegistrationOtpPage;
+        var pending = _pendingRegistrationOtp;
 
-        if (_pendingRegistrationOtp?.ExpiresAtUtc is not DateTimeOffset expires ||
-            _pendingRegistrationOtp?.ResendAvailableAtUtc is not DateTimeOffset resend)
+        if (pending?.RegistrationId is not Guid id ||
+            id == Guid.Empty ||
+            pending.ExpiresAtUtc is not DateTimeOffset expires ||
+            pending.ResendAvailableAtUtc is not DateTimeOffset resend)
         {
+            page.VerifyButton.Enabled = false;
+            page.ResendButton.Enabled = false;
+            page.OtpInput.ReadOnly = true;
+
             page.ExpiryLabel.Text = "";
             page.ResendCountdownLabel.Text = "";
+
             return;
         }
         var now = DateTimeOffset.UtcNow;
@@ -165,6 +177,55 @@ internal sealed partial class ClientController
         long wait = Math.Max(
             0L,
             (long)Math.Ceiling((resend - now).TotalSeconds));
+        if (remaining == 0 && pending.VerificationToken is not null)
+        {
+            pending = pending with
+            {
+                VerificationToken = null
+            };
+
+            _pendingRegistrationOtp = pending;
+            _registrationNeedsNewOtp = true;
+
+            SetStatus(
+                "Hết hạn xác minh. Hãy yêu cầu OTP mới.",
+                error: true);
+        }
+
+        bool verified = pending.VerificationToken is not null;
+
+        bool ready = CanOpenRegistration &&
+                     _registrationActive &&
+                     !_busy &&
+                     !verified;
+
+        bool canVerify = ready &&
+                         remaining > 0 &&
+                         !_registrationNeedsNewOtp;
+
+        page.VerifyButton.Enabled = canVerify;
+
+        page.ResendButton.Enabled = ready && wait == 0;
+
+        page.OtpInput.ReadOnly = !canVerify;
+
+        page.AttemptLabel.Text = _registrationNeedsNewOtp
+            ? "Hãy yêu cầu mã mới khi hết thời gian chờ."
+            : "";
+        if (verified)
+        {
+            page.EmailLabel.Text = "Email đã được xác minh.";
+
+            page.ExpiryLabel.Text =
+                $"Còn {remaining / 60:00}:{remaining % 60:00} để hoàn tất đăng ký.";
+
+            page.ResendCountdownLabel.Text = "";
+
+            return;
+        }
+
+        page.EmailLabel.Text =
+            "Hãy kiểm tra hộp thư và thư rác.";
         page.ExpiryLabel.Text = remaining > 0
             ? $"Mã còn hạn {remaining / 60:00}:{remaining % 60:00}"
             : "Đã đến thời điểm hết hạn của mã.";
@@ -174,20 +235,166 @@ internal sealed partial class ClientController
             : "Đã hết thời gian chờ gửi lại.";
     }
 
-    internal void ResendRegistrationOtp()
+    internal async Task ResendRegistrationOtpAsync()
     {
-        SetStatus("Chưa có yêu cầu OTP để gửi lại.");
+        var pending = _pendingRegistrationOtp;
+
+        if (!CanOpenRegistration ||
+            !_registrationActive ||
+            pending?.RegistrationId is not Guid id ||
+            id == Guid.Empty ||
+            pending.ResendAvailableAtUtc is not DateTimeOffset resend ||
+            pending.VerificationToken is not null)
+            return;
+
+        if (DateTimeOffset.UtcNow < resend)
+        {
+            SetStatus(
+                "Chưa đến thời điểm gửi lại OTP.",
+                error: true);
+
+            return;
+        }
+
+        RegistrationOtpPage.OtpInput.Clear();
+
+        await ContinueRegistrationAsync();
     }
 
-    internal void VerifyRegistrationOtp()
+    internal async Task VerifyRegistrationOtpAsync()
     {
-        SetStatus("Chưa có yêu cầu OTP để xác minh.");
+        // Bước 6.2 - Kiểm tra trạng thái đăng ký
+        var source = _client;
+        var pending = _pendingRegistrationOtp;
+
+        if (source is null ||
+            !CanOpenRegistration ||
+            !_registrationActive ||
+            pending?.RegistrationId is not Guid id ||
+            id == Guid.Empty ||
+            pending.ExpiresAtUtc is not DateTimeOffset expires ||
+            pending.VerificationToken is not null ||
+            _registrationNeedsNewOtp)
+            return;
+
+        // Bước 6.3 - Kiểm tra thời hạn OTP
+        if (DateTimeOffset.UtcNow >= expires)
+        {
+            SetStatus(
+                "Mã đã hết hạn. Hãy yêu cầu mã mới.",
+                error: true);
+
+            return;
+        }
+
+        // Bước 6.4 - Kiểm tra định dạng OTP
+        var input = RegistrationOtpPage.OtpInput;
+        string otp = input.Text;
+
+        if (otp.Length != 6 || !otp.All(char.IsAsciiDigit))
+        {
+            RegistrationError(
+                input,
+                "Nhập đúng 6 chữ số từ 0 đến 9.");
+
+            input.SelectAll();
+            return;
+        }
+
+        // Bước 6.5 - Kiểm tra phản hồi cũ
+        int version = _registrationVersion;
+
+        bool IsStale() =>
+            _isClosing ||
+            _view.IsDisposed ||
+            _view.Disposing ||
+            !_registrationActive ||
+            version != _registrationVersion ||
+            !ReferenceEquals(_client, source) ||
+            !ReferenceEquals(_pendingRegistrationOtp, pending);
+
+        input.Clear();
+
+        SetStatus("Đang xác minh OTP...");
+
+        // Bước 6.6 - Gửi OTP đến Server
+        RegistrationResponse result;
+
+        try
+        {
+            result = await source.SendAsync<
+                VerifyRegistrationOtpRequest,
+                RegistrationResponse>(
+                    RegistrationMessageTypes.VerifyOtp,
+                    new VerifyRegistrationOtpRequest(id, otp),
+                    _applicationLifetime.Token);
+        }
+        catch (Exception) when (IsStale())
+        {
+            return;
+        }
+        catch (Exception ex) when (
+            ex is System.IO.IOException
+            or OperationCanceledException
+            or System.Net.Sockets.SocketException
+            or System.IO.InvalidDataException
+            or System.Text.Json.JsonException)
+        {
+            _registrationNeedsNewOtp = true;
+            throw;
+        }
+
+        if (IsStale() || !CanOpenRegistration)
+            return;
+
+        // Bước 6.7 - Xử lý xác minh thất bại
+        if (!result.IsSuccess)
+        {
+            RegistrationError(
+                input,
+                result.ErrorCode == "REGISTRATION_INVALID_VERIFICATION"
+                    ? "Mã không hợp lệ hoặc đã hết hạn. Vui lòng thử lại."
+                    : "Chưa thể xác minh mã. Vui lòng thử lại sau.");
+
+            return;
+        }
+
+        // Bước 7.1 - Kiểm tra VerificationToken
+        string? token = result.VerificationToken;
+        var now = DateTimeOffset.UtcNow;
+
+        if (result.RegistrationId != id ||
+            token is not { Length: 64 } ||
+            !token.All(char.IsAsciiHexDigit) ||
+            result.ExpiresAtUtc is not DateTimeOffset deadline ||
+            deadline <= now ||
+            expires <= now)
+        {
+            _registrationNeedsNewOtp = true;
+
+            SetStatus(
+                "Không thể tiếp tục xác minh. Hãy yêu cầu mã mới.",
+                error: true);
+
+            return;
+        }
+
+        // Bước 7.2 - Lưu token trong bộ nhớ
+        _pendingRegistrationOtp = pending with
+        {
+            VerificationToken = token,
+            ExpiresAtUtc = deadline < expires ? deadline : expires
+        };
+
+        SetStatus(
+            "Xác minh email thành công. Tài khoản chưa được tạo.",
+            success: true);
     }
 
     internal void BackToRegistration()
     {
         if (!CanOpenRegistration || !_registrationActive || _busy) return;
-        RegistrationOtpPage.OtpInput.Clear();
+        ClearPendingRegistrationOtp();
         ShowPage("registration");
         SetStatus("Kiểm tra lại thông tin đăng ký.");
     }
@@ -196,8 +403,9 @@ internal sealed partial class ClientController
     {
         _registrationVersion++;
         _pendingRegistrationOtp = null;
+        _registrationNeedsNewOtp = false;
 
-        ClearPendingRegistrationOtp();
+        RegistrationOtpPage.OtpInput.Clear();
         RegistrationOtpPage.EmailLabel.Text = "";
         RegistrationOtpPage.AttemptLabel.Text = "";
 
