@@ -110,13 +110,19 @@ internal sealed class TcpServerGateway : IServerGateway
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageType);
-        if (!_registrationTransportReady &&
-             messageType is RegistrationMessageTypes.RequestOtp
-                or RegistrationMessageTypes.VerifyOtp
-                or RegistrationMessageTypes.Complete)
+        bool registration = messageType is RegistrationMessageTypes.RequestOtp
+         or RegistrationMessageTypes.VerifyOtp
+         or RegistrationMessageTypes.Complete;
+        bool typedRegistration = registration &&
+            typeof(TResponse) == typeof(RegistrationResponse);
+
+        if (registration && !_registrationTransportReady)
         {
-            throw new InvalidOperationException(
-                "Đăng ký qua mạng cần TLS. Hãy kiểm tra cấu hình kết nối.");
+            const string message = "Đăng ký qua mạng cần TLS. Hãy kiểm tra cấu hình kết nối.";
+            if (typedRegistration)
+                return (TResponse)(object)new RegistrationResponse(
+                    false, "REGISTRATION_TLS_REQUIRED", message);
+            throw new InvalidOperationException(message);
         }
         string machineName = _machineName ?? throw new InvalidOperationException(
             "Hãy kết nối bằng ServerConnectionOptions trước khi gửi yêu cầu kiểu mới.");
@@ -129,19 +135,20 @@ internal sealed class TcpServerGateway : IServerGateway
             if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
                 throw new MachineHandshakeRejectedException();
 
-            if (messageType == RegistrationMessageTypes.Complete &&
-                typeof(TResponse) == typeof(RegistrationResponse))
+            if (typedRegistration)
             {
                 string? code = ResponseMetadata.ReadString(response.Data, "code")
                     ?? response.ErrorCode;
                 return (TResponse)(object)new RegistrationResponse(
-                    false, code, "Server từ chối yêu cầu hoàn tất đăng ký.");
+                    false, code, "Server từ chối yêu cầu đăng ký.");
             }
 
             throw new InvalidOperationException(ReadError(response));
         }
         if (response.Type != NetworkMessageTypes.CommandResult)
             throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
+        if (typedRegistration && ResponseMetadata.ReadStatus(response.Data) is null)
+            throw new InvalidDataException("Phản hồi đăng ký thiếu trạng thái.");
         if (response.IsSuccess == false && ResponseMetadata.ReadStatus(response.Data) is null)
             throw new InvalidOperationException(ReadError(response));
         // Preserve typed business failures and the legacy payload for the Admin UI.

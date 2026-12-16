@@ -4,6 +4,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -26,12 +27,17 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     private readonly TimeSpan _queueTimeout;
     private readonly TimeSpan _requestTimeout;
 
+    private readonly TimeSpan _otpReplyTimeout;
+    private readonly TimeSpan _heartbeatQueueTimeout;
+
     internal TcpClientAgent(TimeSpan? connectTimeout = null, TimeSpan? queueTimeout = null,
         TimeSpan? requestTimeout = null)
     {
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
         _queueTimeout = queueTimeout ?? TimeSpan.FromSeconds(10);
         _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(10);
+        _otpReplyTimeout = requestTimeout ?? TimeSpan.FromSeconds(33);
+        _heartbeatQueueTimeout = queueTimeout ?? TimeSpan.FromSeconds(35);
     }
 
     public event Action<TcpClientAgent, Exception>? HeartbeatFailed;
@@ -128,9 +134,12 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        if (!await _requestLock.WaitAsync(_queueTimeout, cancellationToken).ConfigureAwait(false))
-            throw new TimeoutException("Quá thời gian chờ gửi yêu cầu TCP.");
+        var queueTimeout = request.Type == NetworkMessageTypes.MachineHeartbeat
+            ? _heartbeatQueueTimeout
+            : _queueTimeout;
 
+        if (!await _requestLock.WaitAsync(queueTimeout, cancellationToken).ConfigureAwait(false))
+            throw new TimeoutException("Quá thời gian chờ gửi yêu cầu TCP.");
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
@@ -141,7 +150,9 @@ internal sealed class TcpClientAgent : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            timeout.CancelAfter(_requestTimeout);
+            timeout.CancelAfter(request.Type == RegistrationMessageTypes.RequestOtp
+                ? _otpReplyTimeout
+                : _requestTimeout);
 
             try
             {

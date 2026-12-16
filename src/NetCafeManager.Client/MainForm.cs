@@ -383,7 +383,6 @@ public sealed class MainForm : Form
         }
        
         
-                    _loginPage.PasswordInput.Clear();
         if (_currentPage == "reset" && key != "reset")
         {
             _resetPage.NewPasswordInput.Clear();
