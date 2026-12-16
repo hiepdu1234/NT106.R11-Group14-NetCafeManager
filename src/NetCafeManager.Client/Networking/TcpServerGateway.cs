@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -14,6 +15,7 @@ internal sealed class TcpServerGateway : IServerGateway
     private int _connectStarted;
     private string? _machineName;
 
+    private bool _registrationTransportReady;
     public ConnectionState State => (ConnectionState)Volatile.Read(ref _state);
     public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
     // Reserved for protocol support in phase 7. The current transport reads replies only.
@@ -77,6 +79,9 @@ internal sealed class TcpServerGateway : IServerGateway
             await _agent.ConnectAsync(host, port, cancellationToken, useTls, expectedCertificateSha256)
                 .ConfigureAwait(false);
             ObjectDisposedException.ThrowIf(_agent.IsDisposed, this);
+            _registrationTransportReady = useTls ||
+                (System.Net.IPAddress.TryParse(host, out var ip) &&
+                 System.Net.IPAddress.IsLoopback(ip));
             SetState(ConnectionState.Connected);
         }
         catch
@@ -105,6 +110,14 @@ internal sealed class TcpServerGateway : IServerGateway
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageType);
+        if (!_registrationTransportReady &&
+             messageType is RegistrationMessageTypes.RequestOtp
+                or RegistrationMessageTypes.VerifyOtp
+                or RegistrationMessageTypes.Complete)
+        {
+            throw new InvalidOperationException(
+                "Đăng ký qua mạng cần TLS. Hãy kiểm tra cấu hình kết nối.");
+        }
         string machineName = _machineName ?? throw new InvalidOperationException(
             "Hãy kết nối bằng ServerConnectionOptions trước khi gửi yêu cầu kiểu mới.");
         var envelope = new NetworkMessage(Guid.NewGuid().ToString("N"), messageType,
@@ -115,6 +128,16 @@ internal sealed class TcpServerGateway : IServerGateway
         {
             if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
                 throw new MachineHandshakeRejectedException();
+
+            if (messageType == RegistrationMessageTypes.Complete &&
+                typeof(TResponse) == typeof(RegistrationResponse))
+            {
+                string? code = ResponseMetadata.ReadString(response.Data, "code")
+                    ?? response.ErrorCode;
+                return (TResponse)(object)new RegistrationResponse(
+                    false, code, "Server từ chối yêu cầu hoàn tất đăng ký.");
+            }
+
             throw new InvalidOperationException(ReadError(response));
         }
         if (response.Type != NetworkMessageTypes.CommandResult)

@@ -282,8 +282,9 @@ public sealed class MainForm : Form
 
         _registrationPasswordPage.ClockTick += (_, _) =>
             _controller.RefreshRegistrationPasswordUi();
-        _registrationPasswordPage.CompleteButton.Click += (_, _) =>
-            _controller.ValidateRegistrationPassword();
+        _registrationPasswordPage.CompleteButton.Click += async (_, _) =>
+         await _controller.ExecuteAsync(
+             _controller.CompleteRegistrationAsync);
         _registrationPasswordPage.BackButton.Click += (_, _) =>
             _controller.BackToRegistration();
         _registrationPasswordPage.CancelRegistrationButton.Click += (_, _) =>
@@ -374,9 +375,15 @@ public sealed class MainForm : Form
 
         if (IsRegistrationPage(_currentPage) && !IsRegistrationPage(key))
             _controller.ResetRegistration();
-        // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
+        {
             _loginPage.PasswordInput.Clear();
+            if (key != "machine")
+                _loginPage.RegistrationNotice.Visible = false;
+        }
+       
+        
+                    _loginPage.PasswordInput.Clear();
         if (_currentPage == "reset" && key != "reset")
         {
             _resetPage.NewPasswordInput.Clear();

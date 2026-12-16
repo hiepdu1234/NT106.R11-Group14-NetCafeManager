@@ -15,6 +15,8 @@ internal sealed partial class ClientController
     private RegistrationResponse? _pendingRegistrationOtp;
 
     private bool _registrationNeedsNewOtp;
+
+    private bool _registrationCompleting;
     internal bool CanOpenRegistration => CanOpenLogin && !_authenticated && !_remoteLocked && !_isClosing;
 
     internal bool CanOpenRegistrationPassword => RegistrationPasswordSecondsLeft() > 0;
@@ -168,11 +170,85 @@ internal sealed partial class ClientController
         field.Focus();
     }
 
+    private void ShowUnconfirmedRegistration()
+    {
+        _loginPage.RegistrationNotice.Visible = true;
+        ShowPage("login");
+        SetStatus("Chưa rõ kết quả. Hãy thử đăng nhập trước khi đăng ký lại.",
+            error: true);
+    }
+
+    private async Task ApplyRegistrationResultAsync(RegistrationResponse? result, Guid id)
+    {
+        if (result is null ||
+            (result.RegistrationId is Guid other && other != id) ||
+            result.VerificationToken is not null ||
+            (result.IsSuccess && !string.IsNullOrEmpty(result.ErrorCode)))
+        {
+            ShowUnconfirmedRegistration();
+            return;
+        }
+
+        if (result.IsSuccess)
+        {
+            _loginPage.RegistrationNotice.Visible = false;
+            _loginPage.PasswordInput.Clear();
+            ShowPage("login");
+            SetStatus("Đăng ký thành công. Hãy đăng nhập.", success: true);
+            return;
+        }
+
+        var page = RegistrationPasswordPage;
+        switch (result.ErrorCode)
+        {
+            case "REGISTRATION_INVALID_PASSWORD":
+                RegistrationError(page.PasswordInput, "Mật khẩu phải có 8–64 ký tự.");
+                break;
+            case "REGISTRATION_PASSWORD_MISMATCH":
+                RegistrationError(page.ConfirmInput, "Mật khẩu xác nhận không khớp.");
+                break;
+            case "REGISTRATION_RATE_LIMITED":
+                SetStatus("Quá nhiều yêu cầu. Hãy đợi và thử lại nếu còn hạn.", error: true);
+                break;
+            case "REGISTRATION_INVALID_VERIFICATION":
+                ClearPendingRegistrationOtp();
+                ShowPage("registration");
+                SetStatus("Xác minh không còn hợp lệ. Hãy yêu cầu OTP mới.", error: true);
+                break;
+            case "REGISTRATION_MACHINE_REQUIRED":
+            case "MACHINE_NOT_VERIFIED":
+                if (_client is { } current && await ResetConnectionAsync(current) &&
+                    !_isClosing && !_view.IsDisposed && !_view.Disposing && _client is null)
+                {
+                    ShowPage("machine");
+                    SetStatus("Hãy xác thực máy lại trước khi đăng ký.", error: true);
+                }
+                break;
+            case "REGISTRATION_SESSION_ACTIVE":
+                ShowPage("login");
+                SetStatus("Server báo máy còn phiên hoạt động. Hãy kiểm tra phiên.", error: true);
+                break;
+            case "E001":
+            case "INVALID_MESSAGE_TYPE":
+                ShowPage("login");
+                SetStatus("Server chưa hỗ trợ lệnh hoàn tất đăng ký.", error: true);
+                break;
+            case "REGISTRATION_INVALID_REQUEST":
+                ShowPage("login");
+                SetStatus("Yêu cầu đăng ký không hợp lệ. Kiểm tra phiên bản Client và Server.", error: true);
+                break;
+            default:
+                ShowUnconfirmedRegistration();
+                break;
+        }
+    }
     internal bool RefreshRegistrationPasswordUi()
     {
         if (_isClosing || _view.IsDisposed || _view.Disposing ||
             !RegistrationPasswordPage.Visible)
             return false;
+
+        if (_registrationCompleting) return false;
 
         if (!_registrationActive || !CanOpenRegistration)
         {
@@ -194,23 +270,97 @@ internal sealed partial class ClientController
         return true;
     }
 
-    internal void ValidateRegistrationPassword()
+    internal async Task CompleteRegistrationAsync()
     {
-        if (_busy || !RefreshRegistrationPasswordUi()) return;
+        var source = _client;
+        if (source is null || _registrationCompleting ||
+            !RefreshRegistrationPasswordUi())
+            return;
 
-        _errors.Clear();
-        if (RegistrationPasswordPage.GetPasswordError() is { } error)
+        var pending = _pendingRegistrationOtp;
+        if (pending?.RegistrationId is not Guid id || id == Guid.Empty ||
+            pending.VerificationToken is not string token ||
+            token.Length != 64 || !token.All(char.IsAsciiHexDigit))
+        {
+            ClearPendingRegistrationOtp();
+            ShowPage("registration");
+            SetStatus("Hãy yêu cầu OTP và xác minh lại.", error: true);
+            return;
+        }
+
+        var page = RegistrationPasswordPage;
+        if (page.GetPasswordError() is { } error)
         {
             RegistrationError(error.Field, error.Message);
             return;
         }
 
-        SetStatus("Mật khẩu hợp lệ. Chưa gửi yêu cầu tạo tài khoản.");
-    }
+        int version = _registrationVersion;
+        bool IsStale() =>
+            _isClosing || _view.IsDisposed || _view.Disposing ||
+            !_registrationActive || version != _registrationVersion ||
+            !ReferenceEquals(_client, source) ||
+            !ReferenceEquals(_pendingRegistrationOtp, pending);
 
+        RegistrationResponse result;
+        _registrationCompleting = true;
+        page.Enabled = false;
+        page.ExpiryLabel.Text = "Đang chờ Server xác nhận...";
+        SetStatus("Đang hoàn tất đăng ký...");
+
+        try
+        {
+            result = await source.SendAsync<
+                CompleteRegistrationRequest, RegistrationResponse>(
+                RegistrationMessageTypes.Complete,
+                new CompleteRegistrationRequest(
+                    id, token, page.PasswordInput.Text, page.ConfirmInput.Text),
+                _applicationLifetime.Token);
+        }
+        catch (Exception) when (IsStale())
+        {
+            return;
+        }
+        catch (TimeoutException) when (CanOpenRegistration)
+        {
+            // TcpClientAgent chưa lấy được khóa gửi, chưa ghi request.
+            SetStatus("Chưa gửi được yêu cầu. Hãy thử lại nếu còn hạn.", error: true);
+            return;
+        }
+        catch (Exception ex)
+        {
+            ShowUnconfirmedRegistration();
+            if (ex is System.IO.IOException or System.IO.InvalidDataException
+                or System.Net.Sockets.SocketException or System.Text.Json.JsonException
+                or OperationCanceledException or ObjectDisposedException or TimeoutException)
+            {
+                await HandleNetworkFailureAsync();
+            }
+            return;
+        }
+        finally
+        {
+            if (!IsStale())
+            {
+                _registrationCompleting = false;
+                page.Enabled = true;
+            }
+        }
+
+        if (IsStale()) return;
+        if (!CanOpenRegistration)
+        {
+            ShowUnconfirmedRegistration();
+            return;
+        }
+
+        await ApplyRegistrationResultAsync(result, id);
+    }
     internal void RefreshRegistrationOtpUi()
     {
         if (_view.IsDisposed || _view.Disposing) return;
+
+        if (_registrationCompleting) return;
 
         var page = RegistrationOtpPage;
         var pending = _pendingRegistrationOtp;
@@ -463,6 +613,11 @@ internal sealed partial class ClientController
     private void ClearPendingRegistrationOtp()
     {
         _registrationVersion++;
+        if (_registrationCompleting && !_isClosing)
+            _loginPage.RegistrationNotice.Visible = true;
+
+        _registrationCompleting = false;
+        RegistrationPasswordPage.Enabled = true;
         _pendingRegistrationOtp = null;
         _registrationNeedsNewOtp = false;
         RegistrationPasswordPage.ClearForm();
