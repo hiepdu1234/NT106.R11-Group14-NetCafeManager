@@ -15,9 +15,10 @@ internal sealed partial class ClientController
 
     private void StartCommandPolling(IServerGateway source)
     {
-        // Chỉ bật Mock trong giai đoạn phát triển.
-        // Chờ Server của Hiệp hỗ trợ contract mới.
-        if (_mock is null)
+        // Cho phép kiểm thử Command Polling qua TCP thật.
+        if (_mock is null &&
+            Environment.GetEnvironmentVariable(
+                "NETCAFE_TEST_TCP_POLLING") != "1")
         {
             return;
         }

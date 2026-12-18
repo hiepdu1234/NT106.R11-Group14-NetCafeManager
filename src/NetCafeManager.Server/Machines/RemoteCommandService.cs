@@ -9,7 +9,7 @@ using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Server.Machines;
 
-public sealed class RemoteCommandService
+public sealed class RemoteCommandService : IRemoteCommandDispatcher
 {
     private static readonly HashSet<string> SupportedTypes =
         new(StringComparer.Ordinal)
@@ -165,6 +165,33 @@ public sealed class RemoteCommandService
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<SessionResult<RemoteCommandPollResponse>> PollAsync(
+        VerifiedMachine machine,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        if (machine.ExpiresAt <= _clock.GetUtcNow())
+            return SessionResult<RemoteCommandPollResponse>.Failure(
+                "COMMAND_VERIFICATION_EXPIRED", "Machine verification has expired.");
+
+        await using var db = new NetCafeDbContext(_options);
+        Computer? computer = await db.Computers.AsNoTracking().SingleOrDefaultAsync(
+            row => row.Id == machine.ComputerId && row.Name == machine.MachineName,
+            cancellationToken);
+        if (computer is null)
+            return SessionResult<RemoteCommandPollResponse>.Failure(
+                "COMMAND_MACHINE_NOT_FOUND", "Machine was not found.");
+        if (computer.Status is ComputerStatuses.Maintenance or ComputerStatuses.Incident)
+            return SessionResult<RemoteCommandPollResponse>.Failure(
+                "COMMAND_MACHINE_UNAVAILABLE", "Machine is unavailable.");
+
+        // Polling must never update LastHeartbeatAtUtc or revive a disconnected
+        // machine. Heartbeats remain the only source of connection liveness.
+        PendingRemoteCommand? command = await TakePendingAsync(machine, cancellationToken);
+        return SessionResult<RemoteCommandPollResponse>.Success(
+            new RemoteCommandPollResponse(command, computer.Status), "Command poll completed.");
+    }
+
     public async Task<PendingRemoteCommand?> TakePendingAsync(
         VerifiedMachine machine,
         CancellationToken cancellationToken = default)
@@ -203,6 +230,9 @@ public sealed class RemoteCommandService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(machine);
+        if (machine.ExpiresAt <= _clock.GetUtcNow())
+            return SessionResult<RemoteCommandSummary>.Failure(
+                "COMMAND_VERIFICATION_EXPIRED", "Machine verification has expired.");
         if (request.CommandId == Guid.Empty)
         {
             return SessionResult<RemoteCommandSummary>.Failure(

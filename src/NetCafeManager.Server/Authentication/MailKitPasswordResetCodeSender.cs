@@ -12,13 +12,7 @@ public sealed class MailKitPasswordResetCodeSender : IPasswordResetCodeSender
     public MailKitPasswordResetCodeSender(SmtpOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.Host);
-        ArgumentException.ThrowIfNullOrWhiteSpace(options.FromEmail);
-
-        if (options.Port is < 1 or > 65535)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options), "SMTP port must be between 1 and 65535.");
-        }
+        SmtpOptionsValidator.ValidateForOtp(options);
     }
 
     public async Task SendAsync(
@@ -28,7 +22,10 @@ public sealed class MailKitPasswordResetCodeSender : IPasswordResetCodeSender
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
-        ArgumentException.ThrowIfNullOrWhiteSpace(otp);
+        if (otp is not { Length: 6 } || !otp.All(char.IsAsciiDigit))
+            throw new ArgumentException("Invalid OTP format.", nameof(otp));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
 
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress(_options.FromName, _options.FromEmail));
@@ -41,28 +38,27 @@ public sealed class MailKitPasswordResetCodeSender : IPasswordResetCodeSender
                 + "Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này."
         };
 
-        using var client = new SmtpClient();
+        using var client = new SmtpClient { Timeout = 30_000 };
         await client.ConnectAsync(
             _options.Host,
             _options.Port,
             ToSecureSocketOptions(_options.SecurityMode),
-            cancellationToken);
+            deadline.Token);
 
         if (!string.IsNullOrWhiteSpace(_options.Username))
         {
             await client.AuthenticateAsync(
                 _options.Username,
                 _options.Password,
-                cancellationToken);
+                deadline.Token);
         }
 
-        await client.SendAsync(message, cancellationToken);
-        await client.DisconnectAsync(true, cancellationToken);
+        await client.SendAsync(message, deadline.Token);
+        await client.DisconnectAsync(true, deadline.Token);
     }
 
     private static SecureSocketOptions ToSecureSocketOptions(SmtpSecurityMode mode) => mode switch
     {
-        SmtpSecurityMode.Auto => SecureSocketOptions.Auto,
         SmtpSecurityMode.StartTls => SecureSocketOptions.StartTls,
         SmtpSecurityMode.SslOnConnect => SecureSocketOptions.SslOnConnect,
         _ => throw new ArgumentOutOfRangeException(nameof(mode))

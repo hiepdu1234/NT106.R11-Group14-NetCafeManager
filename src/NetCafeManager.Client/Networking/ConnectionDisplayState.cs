@@ -4,7 +4,7 @@ namespace NetCafeManager.Client.Networking;
 internal enum ConnectionDisplayState
 {
     NotConnected, Connecting, Connected, AuthenticatingMachine,
-    MachineVerified, Lost, Reconnecting, Rejected,
+    MachineVerified, AwaitingHeartbeat, Lost, Reconnecting, Rejected,
     InvalidCertificate, TlsFailed, ConnectionFailed
 }
 

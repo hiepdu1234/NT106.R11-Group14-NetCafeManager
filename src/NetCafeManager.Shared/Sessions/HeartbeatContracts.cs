@@ -6,7 +6,11 @@ public static class HeartbeatDefaults
         TimeSpan.FromSeconds(30);
 
     public static readonly TimeSpan Timeout =
-        TimeSpan.FromSeconds(90);
+        TimeSpan.FromSeconds(60);
+
+    public static readonly TimeSpan SuspectAfter = TimeSpan.FromSeconds(45);
+    public static readonly TimeSpan TimeoutGrace = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan EffectiveTimeout = Timeout + TimeoutGrace;
 }
 
 public sealed record MachineHeartbeatRequest(DateTimeOffset SentAt);
