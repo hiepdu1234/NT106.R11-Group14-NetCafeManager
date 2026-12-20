@@ -12,6 +12,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.Shared", "sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.Infrastructure", "src\NetCafeManager.Infrastructure\NetCafeManager.Infrastructure.csproj", "{C449772B-1CF5-42E8-B580-26E61402A615}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.DatabaseInitializationSmoke", "tests\NetCafeManager.DatabaseInitializationSmoke\NetCafeManager.DatabaseInitializationSmoke.csproj", "{2A9D6B18-6B9B-4F8D-A56E-8A3A0F8B91C4}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -38,5 +40,9 @@ Global
 		{C449772B-1CF5-42E8-B580-26E61402A615}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C449772B-1CF5-42E8-B580-26E61402A615}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C449772B-1CF5-42E8-B580-26E61402A615}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2A9D6B18-6B9B-4F8D-A56E-8A3A0F8B91C4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2A9D6B18-6B9B-4F8D-A56E-8A3A0F8B91C4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2A9D6B18-6B9B-4F8D-A56E-8A3A0F8B91C4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2A9D6B18-6B9B-4F8D-A56E-8A3A0F8B91C4}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
