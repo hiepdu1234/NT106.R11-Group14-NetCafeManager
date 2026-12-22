@@ -79,8 +79,12 @@ BEGIN TRY
           AND parent_object_id = OBJECT_ID(N'dbo.MAY_TINH')
     )
     BEGIN
-        ALTER TABLE dbo.MAY_TINH ADD CONSTRAINT CK_MAY_TINH_ConnectionStatus
-            CHECK (ConnectionStatus IN (N'ChuaXacDinh', N'BinhThuong', N'ChoHeartbeat', N'MatKetNoi'));
+        EXEC(N'
+            ALTER TABLE dbo.MAY_TINH
+            ADD CONSTRAINT CK_MAY_TINH_ConnectionStatus
+            CHECK (ConnectionStatus IN
+                (N''ChuaXacDinh'', N''BinhThuong'', N''ChoHeartbeat'', N''MatKetNoi''));
+        ');
     END;
 
     IF OBJECT_ID(N'dbo.SYNC_OUTBOX', N'U') IS NULL
