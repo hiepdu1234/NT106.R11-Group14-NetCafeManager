@@ -23,7 +23,7 @@ DatabaseInitializationResult[] concurrent = await Task.WhenAll(
     initializer.InitializeAsync(options, CancellationToken.None),
     initializer.InitializeAsync(options, CancellationToken.None));
 if (concurrent.Any(result => !result.IsSuccess) ||
-    concurrent.Sum(result => result.AppliedMigrations.Count) != 8)
+    concurrent.Sum(result => result.AppliedMigrations.Count) != 9)
 {
     Console.Error.WriteLine("Concurrent initialization failed or migration count was not exactly eight.");
     foreach (DatabaseInitializationResult result in concurrent)
