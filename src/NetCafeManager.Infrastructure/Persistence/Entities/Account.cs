@@ -13,6 +13,8 @@ public sealed class Account
     public required string Role { get; set; }
     public decimal Balance { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool EmailVerified { get; set; }
+    public DateTime CreatedAtUtc { get; set; }
 
     public ICollection<UsageSession> UsageSessions { get; } = [];
     public ICollection<TopUpTransaction> ReceivedTopUps { get; } = [];

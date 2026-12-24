@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/check-machine-session.yml
+      - database/migrations/**
       - src/NetCafeManager.Server/Machines/**
       - src/NetCafeManager.Server/Sessions/**
       - src/NetCafeManager.Shared/Sessions/**
@@ -55,7 +56,10 @@ jobs:
             sleep 2
           done
           sql -Q 'CREATE DATABASE [NetCafeManager_CI];' </dev/null
-          sql -d NetCafeManager_CI < database/migrations/001_initial_schema.sql
+          for migration in database/migrations/*.sql; do
+            echo "Applying $(basename "$migration")..."
+            sql -d NetCafeManager_CI < "$migration"
+          done
           sql -d NetCafeManager_CI < database/seed/001_seed_core.sql
           endpoint="$(docker port "$container_id" 1433/tcp)"
           port="${endpoint##*:}"
