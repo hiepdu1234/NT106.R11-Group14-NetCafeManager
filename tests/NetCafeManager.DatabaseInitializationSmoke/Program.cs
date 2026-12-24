@@ -34,7 +34,7 @@ if (concurrent.Any(result => !result.IsSuccess) ||
 await using (var connection = new SqlConnection(connectionString))
 {
     await connection.OpenAsync();
-    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", 8);
+    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", 9);
     await AssertCountAsync(connection, "dbo.TAI_KHOAN", 0);
     await AssertCountAsync(connection, "dbo.MAY_TINH", 0);
     await AssertCountAsync(connection, "dbo.DICH_VU", 0);
