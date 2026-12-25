@@ -23,9 +23,9 @@ DatabaseInitializationResult[] concurrent = await Task.WhenAll(
     initializer.InitializeAsync(options, CancellationToken.None),
     initializer.InitializeAsync(options, CancellationToken.None));
 if (concurrent.Any(result => !result.IsSuccess) ||
-    concurrent.Sum(result => result.AppliedMigrations.Count) != 8)
+    concurrent.Sum(result => result.AppliedMigrations.Count) != 9)
 {
-    Console.Error.WriteLine("Concurrent initialization failed or migration count was not exactly eight.");
+    Console.Error.WriteLine("Concurrent initialization failed or migration count was not exactly nine.");
     foreach (DatabaseInitializationResult result in concurrent)
         Console.Error.WriteLine($"{result.CurrentStep}: {result.ErrorCode} - {result.Message}");
     return 1;
@@ -34,7 +34,7 @@ if (concurrent.Any(result => !result.IsSuccess) ||
 await using (var connection = new SqlConnection(connectionString))
 {
     await connection.OpenAsync();
-    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", 8);
+    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", 9);
     await AssertCountAsync(connection, "dbo.TAI_KHOAN", 0);
     await AssertCountAsync(connection, "dbo.MAY_TINH", 0);
     await AssertCountAsync(connection, "dbo.DICH_VU", 0);

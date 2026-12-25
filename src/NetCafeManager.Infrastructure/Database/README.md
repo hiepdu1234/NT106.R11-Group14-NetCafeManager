@@ -36,6 +36,6 @@ $env:NETCAFE_TEST_DB_CONNECTION = "Server=.\\SQLEXPRESS;Database=NetCafeManager_
 dotnet run --project tests/NetCafeManager.DatabaseInitializationSmoke
 ```
 
-The smoke test expects a fresh empty database. It verifies all seven migrations,
+The smoke test expects a fresh empty database. It verifies all nine migrations,
 absence of demo account/computer/product rows, and that a second initializer run
 applies zero migrations.
