@@ -159,7 +159,16 @@ public sealed class SqlServerRegistrationRepository : IRegistrationRepository
 
             if (entity is null)
             {
-                entity = new RegistrationChallengeEntity { Id = challenge.Id };
+                entity = new RegistrationChallengeEntity
+                {
+                    Id = challenge.Id,
+                    Identifier = challenge.Username,
+                    OtpHash = challenge.OtpHashBase64,
+                    FullName = challenge.FullName,
+                    Username = challenge.Username,
+                    Email = challenge.Email,
+                    OtpHashBase64 = challenge.OtpHashBase64
+                };
                 db.RegistrationChallenges.Add(entity);
             }
 
