@@ -27,6 +27,28 @@ BEGIN TRY
     IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'IsDelivered') IS NULL
         ALTER TABLE dbo.REGISTRATION_OTP ADD IsDelivered BIT NOT NULL
             CONSTRAINT DF_REGISTRATION_OTP_IsDelivered DEFAULT (0) WITH VALUES;
+
+    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'OtpHashBase64') IS NULL
+        ALTER TABLE dbo.REGISTRATION_OTP
+        ADD OtpHashBase64 VARCHAR(128) NULL;
+
+    UPDATE dbo.REGISTRATION_OTP
+    SET OtpHashBase64 = ''
+    WHERE OtpHashBase64 IS NULL;
+
+    IF EXISTS
+    (
+        SELECT 1
+        FROM sys.columns
+        WHERE object_id = OBJECT_ID(N'dbo.REGISTRATION_OTP')
+          AND name = N'OtpHashBase64'
+          AND is_nullable = 1
+    )
+    BEGIN
+        ALTER TABLE dbo.REGISTRATION_OTP
+        ALTER COLUMN OtpHashBase64 VARCHAR(128) NOT NULL;
+    END;
+
     IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'VerificationTokenHashBase64') IS NULL
         ALTER TABLE dbo.REGISTRATION_OTP ADD VerificationTokenHashBase64 VARCHAR(128) NULL;
 
