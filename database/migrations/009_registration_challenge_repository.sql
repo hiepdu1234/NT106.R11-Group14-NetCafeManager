@@ -29,12 +29,15 @@ BEGIN TRY
             CONSTRAINT DF_REGISTRATION_OTP_IsDelivered DEFAULT (0) WITH VALUES;
 
     IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'OtpHashBase64') IS NULL
+    BEGIN
         ALTER TABLE dbo.REGISTRATION_OTP
         ADD OtpHashBase64 VARCHAR(128) NULL;
+    END;
 
-    UPDATE dbo.REGISTRATION_OTP
-    SET OtpHashBase64 = ''
-    WHERE OtpHashBase64 IS NULL;
+    EXEC sys.sp_executesql N'
+        UPDATE dbo.REGISTRATION_OTP
+        SET OtpHashBase64 = ''''
+        WHERE OtpHashBase64 IS NULL;';
 
     IF EXISTS
     (
@@ -45,8 +48,9 @@ BEGIN TRY
           AND is_nullable = 1
     )
     BEGIN
-        ALTER TABLE dbo.REGISTRATION_OTP
-        ALTER COLUMN OtpHashBase64 VARCHAR(128) NOT NULL;
+        EXEC sys.sp_executesql N'
+            ALTER TABLE dbo.REGISTRATION_OTP
+            ALTER COLUMN OtpHashBase64 VARCHAR(128) NOT NULL;';
     END;
 
     IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'VerificationTokenHashBase64') IS NULL
