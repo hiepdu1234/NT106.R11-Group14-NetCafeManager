@@ -1,0 +1,67 @@
+name: Check SQL registration repository
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/check-registration-sql-repository.yml
+      - database/migrations/**
+      - src/NetCafeManager.Infrastructure/Persistence/**
+      - src/NetCafeManager.Server/Authentication/Registration/**
+      - src/NetCafeManager.Shared/Authentication/RegistrationContracts.cs
+      - tests/NetCafeManager.RegistrationSqlSmoke/**
+      - NetCafeManager.sln
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registration-sql-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: NetCafe_CI_2026!Only
+        ports:
+          - 1433:1433
+    env:
+      MSSQL_SA_PASSWORD: NetCafe_CI_2026!Only
+      NETCAFE_TEST_DB_CONNECTION: Server=localhost,1433;Database=NetCafeManager_registration_test;User ID=sa;Password=NetCafe_CI_2026!Only;Encrypt=False;TrustServerCertificate=True;Connect Timeout=30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+      - name: Wait for SQL Server
+        shell: bash
+        run: |
+          for attempt in {1..60}; do
+            if docker exec "${{ job.services.sqlserver.id }}" /opt/mssql-tools18/bin/sqlcmd \
+              -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Restore and build
+        run: |
+          dotnet restore NetCafeManager.sln
+          dotnet build NetCafeManager.sln --configuration Release --no-restore
+      - name: Create test database and apply migrations
+        shell: bash
+        run: |
+          SQL_CONTAINER="${{ job.services.sqlserver.id }}"
+          sql() {
+            docker exec -i -e SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" "$SQL_CONTAINER" \
+              /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b "$@"
+          }
+          sql -Q "CREATE DATABASE [NetCafeManager_registration_test];" </dev/null
+          for migration in database/migrations/*.sql; do
+            echo "Applying $(basename "$migration")"
+            sql -d NetCafeManager_registration_test < "$migration"
+          done
+      - name: Run SQL registration repository smoke tests
+        run: dotnet run --project tests/NetCafeManager.RegistrationSqlSmoke/NetCafeManager.RegistrationSqlSmoke.csproj --configuration Release --no-build

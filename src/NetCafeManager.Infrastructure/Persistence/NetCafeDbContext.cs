@@ -23,6 +23,7 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
     public DbSet<MachineStatusHistory> MachineStatusHistories => Set<MachineStatusHistory>();
     public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
     public DbSet<RegistrationOtp> RegistrationOtps => Set<RegistrationOtp>();
+    public DbSet<RegistrationChallengeEntity> RegistrationChallenges => Set<RegistrationChallengeEntity>();
     public DbSet<SyncOutbox> SyncOutbox => Set<SyncOutbox>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -43,7 +44,8 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
         ConfigureAdministrativeAudits(modelBuilder);
         ConfigureMachineStatusHistories(modelBuilder);
         ConfigureSystemSettings(modelBuilder);
-        ConfigureRegistrationOtps(modelBuilder);
+        modelBuilder.Ignore<RegistrationOtp>(); // Legacy entity retained only for source compatibility; the shared table is mapped by RegistrationChallengeEntity.
+        ConfigureRegistrationChallenges(modelBuilder);
         ConfigureSyncOutbox(modelBuilder);
     }
 
@@ -788,7 +790,7 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
     {
         modelBuilder.Entity<RegistrationOtp>(entity =>
         {
-            entity.ToTable("REGISTRATION_OTP");
+            entity.ToTable("LEGACY_REGISTRATION_OTP");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
             entity.Property(item => item.Identifier).HasColumnName("Identifier").HasMaxLength(255).IsRequired();
@@ -800,6 +802,36 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
             entity.Property(item => item.IsUsed).HasColumnName("IsUsed");
             entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2");
             entity.HasIndex(item => new { item.Identifier, item.CreatedAtUtc });
+        });
+    }
+
+
+    private static void ConfigureRegistrationChallenges(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RegistrationChallengeEntity>(entity =>
+        {
+            entity.ToTable("REGISTRATION_OTP", table =>
+            {
+                table.HasCheckConstraint("CK_REGISTRATION_OTP_FailedAttempts_V2", "[FailedAttempts] >= 0");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
+            entity.Property(item => item.Identifier).HasColumnName("Identifier").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.OtpHash).HasColumnName("OtpHash").HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.FullName).HasColumnName("FullName").HasMaxLength(100).IsRequired();
+            entity.Property(item => item.Username).HasColumnName("Username").HasMaxLength(50).IsRequired();
+            entity.Property(item => item.Email).HasColumnName("Email").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.OtpHashBase64).HasColumnName("OtpHashBase64").HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.ExpiresAtUtc).HasColumnName("ExpiresAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.ResendAvailableAtUtc).HasColumnName("ResendAvailableAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.FailedAttempts).HasColumnName("FailedAttempts");
+            entity.Property(item => item.IsDelivered).HasColumnName("IsDelivered");
+            entity.Property(item => item.IsUsed).HasColumnName("IsUsed");
+            entity.Property(item => item.VerificationTokenHashBase64).HasColumnName("VerificationTokenHashBase64").HasMaxLength(128).IsUnicode(false);
+            entity.HasIndex(item => new { item.Username, item.CreatedAtUtc });
+            entity.HasIndex(item => new { item.Email, item.CreatedAtUtc });
+            entity.HasIndex(item => item.ExpiresAtUtc);
         });
     }
 
