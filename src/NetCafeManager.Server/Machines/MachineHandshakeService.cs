@@ -1,8 +1,14 @@
 using System.Collections.Concurrent;
+using System.Data;
+using System.Net;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
+using NetCafeManager.Server.Logging;
+using NetCafeManager.Server.Persistence;
+using NetCafeManager.Server.Sync;
+using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Server.Machines;
@@ -47,7 +53,7 @@ public sealed class MachineHandshakeService
             .SingleOrDefaultAsync(
                 row => row.Name == normalizedName,
                 cancellationToken);
-        if (computer is null || IsUnavailable(computer.Status))
+        if (computer is null)
         {
             return RejectedChallenge();
         }
@@ -71,34 +77,104 @@ public sealed class MachineHandshakeService
         Guid challengeId,
         string? proofBase64,
         string? remoteIpAddress,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? programVersion = null)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         if (!_challenges.TryRemove(challengeId, out PendingChallenge? pending) ||
             pending.Challenge.ExpiresAt <= now ||
-            !_keyProvider.TryGetKey(pending.Challenge.MachineName, out byte[] key) ||
-            !MachineHandshakeProof.VerifyBase64(
+            !_keyProvider.TryGetKey(pending.Challenge.MachineName, out byte[] key))
+        {
+            return RejectedMachine();
+        }
+
+        bool validProof;
+        try
+        {
+            validProof = MachineHandshakeProof.VerifyBase64(
                 key,
                 pending.Challenge,
-                proofBase64))
+                proofBase64);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+
+        if (!validProof)
         {
             return RejectedMachine();
         }
 
+        // The challenge is single-use, so only the database part may run again.
         string? normalizedIp = NormalizeIp(remoteIpAddress);
-        await using var db = new NetCafeDbContext(_options);
-        Computer? computer = await db.Computers.SingleOrDefaultAsync(
-            row => row.Id == pending.ComputerId,
+        return await SqlConcurrency.RetryAsync(
+            () => RecordVerifiedMachineAsync(
+                pending.ComputerId,
+                normalizedIp,
+                programVersion,
+                now,
+                cancellationToken),
             cancellationToken);
-        if (computer is null || IsUnavailable(computer.Status))
+    }
+
+    private async Task<SessionResult<VerifiedMachine>> RecordVerifiedMachineAsync(
+        int computerId,
+        string? normalizedIp,
+        string? programVersion,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        await using var db = new NetCafeDbContext(_options);
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            IsolationLevel.ReadCommitted,
+            cancellationToken);
+        await SqlConcurrency.LockComputerAsync(db, computerId, cancellationToken);
+
+        Computer? computer = await db.Computers.SingleOrDefaultAsync(
+            row => row.Id == computerId,
+            cancellationToken);
+        if (computer is null || computer.KeyRevokedAtUtc is not null)
         {
             return RejectedMachine();
         }
+
+        string? originalIp = computer.IpAddress;
+        string? assignableIp = normalizedIp;
+        bool isLoopback = assignableIp is not null &&
+                          IPAddress.TryParse(assignableIp, out IPAddress? parsedLoopback) &&
+                          IPAddress.IsLoopback(parsedLoopback);
+        if (assignableIp is not null)
+        {
+            Computer? ipHolder = await db.Computers.SingleOrDefaultAsync(
+                row => row.Id != computer.Id && row.IpAddress == assignableIp,
+                cancellationToken);
+            if (ipHolder is not null)
+            {
+                if (!isLoopback && ipHolder.Status == ComputerStatuses.Disconnected)
+                {
+                    // DHCP reassigned an offline workstation's LAN IP to this machine.
+                    ipHolder.IpAddress = null;
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                else
+                {
+                    // Multiple local client windows sharing 127.0.0.1 or NAT address.
+                    assignableIp = originalIp;
+                }
+            }
+        }
+
+        bool stateChanged =
+            computer.ConnectionStatus != MachineConnectionStatuses.Normal ||
+            computer.Status == ComputerStatuses.Disconnected ||
+            (assignableIp is not null && computer.IpAddress != assignableIp);
 
         computer.LastHeartbeatAtUtc = now.UtcDateTime;
-        if (normalizedIp is not null)
+        computer.ProgramVersion = programVersion;
+        if (assignableIp is not null)
         {
-            computer.IpAddress = normalizedIp;
+            computer.IpAddress = assignableIp;
         }
 
         if (computer.Status == ComputerStatuses.Disconnected)
@@ -106,31 +182,52 @@ public sealed class MachineHandshakeService
             computer.Status = ComputerStatuses.Available;
         }
 
+        if (stateChanged)
+        {
+            MachineSyncOutboxRecorder.StageChange(
+                db,
+                computer,
+                now.UtcDateTime,
+                eventType: "MachineConnected",
+                connectionStatus: MachineConnectionStatuses.Normal);
+        }
+
         try
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!SqlConcurrency.IsLockConflict(ex))
         {
-            return RejectedMachine();
+            // Concurrent handshake from another window sharing the same loopback/NAT IP
+            // won UX_MAY_TINH_DiaChiIP first; retry without overwriting IpAddress.
+            computer.IpAddress = originalIp;
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException retryEx) when (!SqlConcurrency.IsLockConflict(retryEx))
+            {
+                ServerLog.Error("DATABASE_WRITE_FAILED", "Khong luu duoc trang thai may khi xac thuc.", retryEx);
+                return RejectedMachine();
+            }
         }
+
+        await transaction.CommitAsync(cancellationToken);
 
         var verified = new VerifiedMachine(
             computer.Id,
             computer.Name,
             now,
-            now.Add(VerificationLifetime));
+            now.Add(VerificationLifetime),
+            computer.DeviceType);
         return SessionResult<VerifiedMachine>.Success(
             verified,
             "Máy trạm đã được xác thực.");
     }
 
-    // Locked machines may authenticate to preserve the administrative control
-    // channel. UsageSessionService independently prevents them from starting a
-    // customer session until an administrator marks them Available again.
-    private static bool IsUnavailable(string status) =>
-        status is ComputerStatuses.Maintenance or
-            ComputerStatuses.Incident;
+    // Locked, Maintenance, and Incident machines may authenticate to preserve the
+    // administrative control channel and display fixed maintenance/lock screens.
+    // UsageSessionService independently blocks customer sessions unless Available.
 
     private static string? NormalizeIp(string? remoteIpAddress)
     {

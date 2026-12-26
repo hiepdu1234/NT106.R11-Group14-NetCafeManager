@@ -4,6 +4,7 @@ using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Infrastructure.Security;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Logging;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Customers;
 using NetCafeManager.Shared.Security;
@@ -140,8 +141,9 @@ public sealed class CustomerManagementService
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
+            ServerLog.Error("DATABASE_WRITE_FAILED", "Khong luu duoc tai khoan khach.", ex);
             return CustomerResult<CustomerSummary>.Failure(
                 "CUSTOMER_DUPLICATE",
                 "Tên đăng nhập hoặc email đã được sử dụng.");

@@ -1,5 +1,13 @@
 namespace NetCafeManager.Shared.Billing;
 
+public static class BalanceWarningLevels
+{
+    public const string None = "Khong";
+    public const string Minutes15 = "SapHet15Phut";
+    public const string Minutes5 = "SapHet5Phut";
+    public const string Exhausted = "HetTien";
+}
+
 public sealed record HourPackageSummary(
     int Id,
     string Name,
@@ -41,7 +49,8 @@ public sealed record TopUpHistoryItem(
 public sealed record BalanceWarningState(
     bool ShouldWarn,
     TimeSpan EstimatedRemaining,
-    string Message);
+    string Message,
+    string WarningLevel = BalanceWarningLevels.None);
 
 public sealed record BillingResult<T>(
     bool IsSuccess,

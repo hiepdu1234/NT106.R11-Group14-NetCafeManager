@@ -36,8 +36,70 @@ internal sealed partial class ClientController
         await ExecuteAsync(HandshakeAsync);
     }
 
+    // Sau các lần thử nhanh, máy trạm vẫn tự thử lại để không cần người bấm nút khi mạng có lại.
+    private static readonly TimeSpan BackgroundRetryInterval = TimeSpan.FromSeconds(15);
+    private CancellationTokenSource? _backgroundRetry;
+
+    private bool StopBackgroundRetry()
+    {
+        CancellationTokenSource? current = _backgroundRetry;
+        _backgroundRetry = null;
+        current?.Cancel();
+        return current is not null;
+    }
+
+    private void StartBackgroundRetry()
+    {
+        StopBackgroundRetry();
+        if (_isClosing || _applicationLifetime.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            _applicationLifetime.Token);
+        _backgroundRetry = cancellation;
+        _ = RunBackgroundRetryAsync(cancellation);
+    }
+
+    private async Task RunBackgroundRetryAsync(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            do
+            {
+                await Task.Delay(BackgroundRetryInterval, cancellation.Token);
+            }
+            // Không cắt ngang khi có người đang ghép máy hoặc khôi phục mật khẩu.
+            while (_busy || _forgotPage.Visible || _otpPage.Visible || _resetPage.Visible);
+
+            if (ReferenceEquals(_backgroundRetry, cancellation))
+            {
+                await StartReconnectAsync(failedClient: null, automatic: true);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Đã kết nối lại, đổi cấu hình hoặc đóng ứng dụng.
+        }
+        finally
+        {
+            if (ReferenceEquals(_backgroundRetry, cancellation))
+            {
+                _backgroundRetry = null;
+            }
+            cancellation.Dispose();
+        }
+    }
+
     private async Task InvalidateConnectionSettingsAsync()
     {
+        _deviceTypeFromServer = null;
+        // Người dùng đang sửa cấu hình: không thử lại bằng dữ liệu nhập dở.
+        if (StopBackgroundRetry())
+        {
+            SetStatus("Đã ngừng tự kết nối lại vì cấu hình đang được sửa. Sửa xong hãy xác thực thiết bị lại.");
+        }
         if (_client is null && !_machineVerified && !_authenticated)
         {
             if (!_busy && _connectionState == ConnectionState.Disconnected)
@@ -83,7 +145,7 @@ internal sealed partial class ClientController
     {
         ServerCertificateRejectedException => ConnectionDisplayState.InvalidCertificate,
         System.Security.Authentication.AuthenticationException => ConnectionDisplayState.TlsFailed,
-        MachineHandshakeRejectedException => ConnectionDisplayState.Rejected,
+        MachineHandshakeRejectedException or ProtocolVersionRejectedException => ConnectionDisplayState.Rejected,
         System.Net.Sockets.SocketException ex when ex.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionRefused
             => ConnectionDisplayState.Rejected,
         _ => ConnectionDisplayState.ConnectionFailed
@@ -212,7 +274,17 @@ internal sealed partial class ClientController
         string type, object payload, CancellationToken cancellationToken) where T : class
     {
         IServerGateway client = await GetGatewayForRequestAsync(type, cancellationToken);
-        return await client.SendAsync<object, T>(type, payload, cancellationToken);
+        T result = await client.SendAsync<object, T>(type, payload, cancellationToken);
+        if (!_machineVerified && ReferenceEquals(_client, client))
+        {
+            // Quên mật khẩu trên máy chưa xác thực: Server đóng kết nối im lặng sau 15 giây,
+            // còn người dùng cần vài phút để mở thư. Bước sau sẽ mở kết nối mới.
+            _client = null;
+            DisplayConnection(ConnectionDisplayState.NotConnected);
+            await ReleaseGatewayAsync(client);
+        }
+
+        return result;
     }
 
     private void HandleHeartbeatReceived(
@@ -323,9 +395,12 @@ internal sealed partial class ClientController
             return _reconnectTask ?? Task.CompletedTask;
         }
 
+        // Đang tự thử lại thì chỉ thử một lần mỗi lượt; bấm nút vẫn chạy đủ các lần thử.
+        bool background = StopBackgroundRetry();
         _reconnectTask = ReconnectCoreAsync(
             failedClient,
-            automatic);
+            automatic,
+            background);
 
         return _reconnectTask;
     }
@@ -334,7 +409,8 @@ internal sealed partial class ClientController
 
     private async Task ReconnectCoreAsync(
         IServerGateway? failedClient,
-        bool automatic)
+        bool automatic,
+        bool background)
     {
         try
         {
@@ -350,7 +426,9 @@ internal sealed partial class ClientController
             ShowPage("machine");
             SetConnectionState(ConnectionState.Reconnecting);
 
-            TimeSpan[] retryDelays = automatic
+            TimeSpan[] retryDelays = automatic && background
+                ? [TimeSpan.Zero]
+                : automatic
                 ? [
                     TimeSpan.FromSeconds(1),
                     TimeSpan.FromSeconds(2),
@@ -382,13 +460,14 @@ internal sealed partial class ClientController
                 }
 
                 SetConnectionState(ConnectionState.Reconnecting);
-                SetStatus(
-                    $"Đang kết nối lại với Server... lần thử " +
-                    $"{attempt + 1}/{retryDelays.Length}");
+                SetStatus(automatic && background
+                    ? "Đang tự kết nối lại với Server..."
+                    : $"Đang kết nối lại với Server... lần thử " +
+                      $"{attempt + 1}/{retryDelays.Length}");
 
                 using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken);
-                attemptTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+                attemptTimeout.CancelAfter(ClientTimeouts.ConnectAndVerify);
 
                 try
                 {
@@ -405,6 +484,8 @@ internal sealed partial class ClientController
                     if (_client is { } connectedGateway)
                     {
                         StartCommandPolling(connectedGateway);
+                        StartProcessMonitoring(connectedGateway);
+                        StartUpdates(connectedGateway);
                     }
                     SetStatus(
                         $"Đã kết nối lại và xác thực máy {verified.MachineName}. " +
@@ -425,14 +506,32 @@ internal sealed partial class ClientController
                     {
                         SetConnectionState(ConnectionState.Reconnecting);
                     }
+
+                    if (exception is ProtocolVersionRejectedException)
+                    {
+                        break;
+                    }
                 }
             }
 
             SetConnectionState(ConnectionState.Disconnected);
             DisplayConnection(DescribeConnectionFailure(lastError));
+            if ((automatic || background) && CanRetryWithSameSettings(lastError))
+            {
+                SetStatus(
+                    "Chưa kết nối lại được với Server. Máy sẽ tự thử lại sau " +
+                    $"{BackgroundRetryInterval.TotalSeconds:0} giây; " +
+                    "có thể bấm \"Kết nối lại Server\" để thử ngay.",
+                    error: true);
+                StartBackgroundRetry();
+                return;
+            }
+
             SetStatus(
-                $"Không thể kết nối lại sau {retryDelays.Length} lần thử. " +
-                "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
+                lastError is ProtocolVersionRejectedException
+                    ? lastError.Message
+                    : $"Không thể kết nối lại sau {retryDelays.Length} lần thử. " +
+                      "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
                 error: true);
         }
         catch (OperationCanceledException)
@@ -455,6 +554,10 @@ internal sealed partial class ClientController
         }
     }
 
+
+    // Khóa máy, chứng thư hoặc phiên bản bị từ chối thì thử lại cũng không được; cần người xử lý.
+    private static bool CanRetryWithSameSettings(Exception? error) => error is not
+        (MachineHandshakeRejectedException or ServerCertificateRejectedException or ProtocolVersionRejectedException);
 
     private async Task<bool> ResetConnectionAsync(
         IServerGateway? expectedClient = null,
@@ -480,15 +583,11 @@ internal sealed partial class ClientController
         _activeSession = null;
         _machineVerified = false;
         _authenticated = false;
-        _balanceWarningShown = false;
 
         // Xóa dữ liệu hiển thị của phiên cũ.
-        _adminPage.Dashboard.Clear();
-
+        CloseSecurityDialogs();
+        ClearSessionDisplay();
         _loginPage.PasswordInput.Clear();
-        _clientPage.WelcomeLabel.Text = string.Empty;
-        _clientPage.SessionLabel.Text = string.Empty;
-        _adminPage.WelcomeLabel.Text = string.Empty;
 
         _machinePage.MachineStatusLabel.Text =
             "Máy chưa được xác thực.";
@@ -504,6 +603,8 @@ internal sealed partial class ClientController
 
         // Dừng Polling trước khi giải phóng Gateway.
         await StopCommandPollingAsync();
+        await StopProcessMonitoringAsync();
+        await StopUpdatesAsync();
 
         // Giải phóng Gateway sau khi vô hiệu hóa phiên cũ.
         if (current is not null)
@@ -598,6 +699,7 @@ internal sealed partial class ClientController
             _authenticated = false;
             _activeSession = null;
             client.StartHeartbeat(completed.Value.MachineName);
+            ApplyServerDeviceType(completed.Value.DeviceType);
             _machinePage.MachineStatusLabel.Text = $"Đã xác thực: {completed.Value.MachineName}";
             if (_mock is null)
             {
@@ -633,6 +735,36 @@ internal sealed partial class ClientController
         }
     }
 
+    // Thiết lập trên máy chỉ là gợi ý; loại máy lưu ở Server mới quyết định giao diện.
+    private void ApplyServerDeviceType(string? deviceType)
+    {
+        _deviceTypeFromServer = deviceType;
+        _view.DeviceTypeNote = deviceType is null
+            ? null
+            : ToWorkstationMode(deviceType) == WorkstationMode.Administration
+                ? " (máy quản trị, theo Server)"
+                : " (máy khách, theo Server)";
+        if (deviceType is null)
+        {
+            return;
+        }
+
+        _applyingDeviceType = true;
+        try
+        {
+            _machinePage.DeviceModeInput.SelectedItem = ToWorkstationMode(deviceType);
+        }
+        finally
+        {
+            _applyingDeviceType = false;
+        }
+    }
+
+    internal static WorkstationMode ToWorkstationMode(string? deviceType) =>
+        deviceType == MachineDeviceTypes.Administration
+            ? WorkstationMode.Administration
+            : WorkstationMode.Client;
+
     private WorkstationMode SelectedMode() =>
         _machinePage.DeviceModeInput.SelectedItem is WorkstationMode mode
             ? mode
@@ -657,13 +789,14 @@ internal sealed partial class ClientController
         if (!Require(_machinePage.MachineNameInput, "Vui lòng nhập tên máy.")) return;
         if (!Require(_machinePage.MachineKeyInput, "Vui lòng nhập khóa máy Base64.")) return;
 
+        StopBackgroundRetry();
         await ResetConnectionAsync();
         SetConnectionState(ConnectionState.Connecting);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 _applicationLifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            timeout.CancelAfter(ClientTimeouts.ConnectAndVerify);
 
             VerifiedMachine verified = await ConnectAndHandshakeAsync(timeout.Token);
             SetConnectionState(ConnectionState.Connected);
@@ -672,6 +805,8 @@ internal sealed partial class ClientController
             if (_client is { } connectedGateway)
             {
                 StartCommandPolling(connectedGateway);
+                StartProcessMonitoring(connectedGateway);
+                StartUpdates(connectedGateway);
             }
             SetStatus(
                 $"Máy {verified.MachineName} đã xác thực. Có thể đăng nhập.",

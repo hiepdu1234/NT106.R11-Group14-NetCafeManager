@@ -78,6 +78,7 @@ internal sealed class TcpServerGateway : IServerGateway
         {
             await _agent.ConnectAsync(host, port, cancellationToken, useTls, expectedCertificateSha256)
                 .ConfigureAwait(false);
+            await AgreeOnProtocolAsync(cancellationToken).ConfigureAwait(false);
             ObjectDisposedException.ThrowIf(_agent.IsDisposed, this);
             _registrationTransportReady = useTls ||
                 (System.Net.IPAddress.TryParse(host, out var ip) &&
@@ -89,6 +90,32 @@ internal sealed class TcpServerGateway : IServerGateway
             SetState(ConnectionState.Disconnected);
             throw;
         }
+    }
+
+    private async Task AgreeOnProtocolAsync(CancellationToken cancellationToken)
+    {
+        var hello = new ProtocolHelloRequest(
+            ProtocolVersions.Minimum,
+            ProtocolVersions.Current,
+            ProtocolVersions.OfProgram(typeof(TcpServerGateway).Assembly),
+            ProtocolCapabilities.All);
+        NetworkMessage reply = await _agent.SendRequestAsync(
+            new NetworkMessage(Guid.NewGuid().ToString("N"), NetworkMessageTypes.ProtocolHello,
+                null, null, JsonSerializer.SerializeToElement(hello, JsonOptions)),
+            cancellationToken).ConfigureAwait(false);
+        if (reply.Type == NetworkMessageTypes.Error)
+        {
+            // Server cũ chưa biết lời chào: dùng giao thức không ghi phiên bản như trước.
+            if (ResponseMetadata.ReadString(reply.Data, "code") == "E001") return;
+            throw new InvalidOperationException(ReadError(reply));
+        }
+
+        ProtocolHelloResponse agreed = reply.Data.Deserialize<ProtocolHelloResponse>(JsonOptions)
+            ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
+        if (!agreed.IsSuccess ||
+            ProtocolVersions.Agree(agreed.Version, agreed.Version) != agreed.Version)
+            throw new ProtocolVersionRejectedException(agreed.Message);
+        _agent.ProtocolVersion = agreed.Version;
     }
 
     public async Task<NetworkMessage> SendRequestAsync(NetworkMessage request,
@@ -132,13 +159,21 @@ internal sealed class TcpServerGateway : IServerGateway
         ResponseMetadata.ValidateResponse(response);
         if (response.Type == NetworkMessageTypes.Error)
         {
-            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
+            // Server đang bận hoặc đang giới hạn tần suất không có nghĩa là khóa máy sai:
+            // máy phải được tự kết nối lại sau.
+            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete &&
+                (ResponseMetadata.ReadString(response.Data, "code") ?? response.ErrorCode)
+                    is not ("RATE_LIMITED" or "SERVER_BUSY"))
                 throw new MachineHandshakeRejectedException();
+
+            string? code = ResponseMetadata.ReadString(response.Data, "code") ?? response.ErrorCode;
+            if (code is TwoFactorErrorCodes.StepUpCode or TwoFactorErrorCodes.StepUpPassword)
+                throw new StepUpRequiredException(
+                    response.Message ?? "Thao tác này cần xác thực lại.",
+                    needsCode: code == TwoFactorErrorCodes.StepUpCode);
 
             if (typedRegistration)
             {
-                string? code = ResponseMetadata.ReadString(response.Data, "code")
-                    ?? response.ErrorCode;
                 return (TResponse)(object)new RegistrationResponse(
                     false, code, "Server từ chối yêu cầu đăng ký.");
             }

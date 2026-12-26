@@ -46,13 +46,24 @@ internal sealed partial class ClientController
         bool serverAccepted = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            LoginResponse result =
-                await SendResultOnClientAsync<LoginResponse, LoginRequest>(
+            LoginResponse result;
+            using (var loginTimeout = new CancellationTokenSource(ClientTimeouts.UserAction))
+            {
+                result = await SendResultOnClientAsync<LoginResponse, LoginRequest>(
                     source,
                     NetworkMessageTypes.AuthLogin,
                     new LoginRequest(username, password),
-                    timeout.Token);
+                    loginTimeout.Token);
+            }
+
+            if (result.ErrorCode == TwoFactorErrorCodes.CodeRequired)
+            {
+                if (await AskSecondFactorAsync(source, username) is not { } completed) return;
+                result = completed;
+            }
+
+            // Tính từ đây: người dùng có thể mất vài phút để mở điện thoại lấy mã.
+            using var timeout = new CancellationTokenSource(ClientTimeouts.UserAction);
             serverAccepted = result.IsSuccess;
             if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing)
                 throw new InvalidOperationException("Kết nối đã thay đổi. Hãy xác thực máy và đăng nhập lại.");
@@ -111,7 +122,7 @@ internal sealed partial class ClientController
                 if (!started.IsSuccess || started.Value is null)
                     throw new InvalidOperationException(started.Message);
                 _activeSession = started.Value;
-                _balanceWarningShown = false;
+                ResetBalanceWarning();
                 _clientPage.WelcomeLabel.Text =
                     $"Xin chào {result.User.Username}. Số dư hiện tại: " +
                     $"{started.Value.RemainingBalance:N0} đồng.";
@@ -122,25 +133,29 @@ internal sealed partial class ClientController
             }
             else
             {
-                _adminPage.WelcomeLabel.Text =
-                    $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
+                _adminWelcome = $"Xin chào {result.User.Username}. Bạn đã đăng nhập với quyền quản trị.";
+                _adminPage.WelcomeLabel.Text = _adminWelcome;
                 // Dashboard data is loaded independently after authentication.
             }
-            if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing || _remoteLocked)
+            if (!ReferenceEquals(_client, source) || !CanOpenLogin || _isClosing || _remoteLocked || IsMaintenanceLocked)
                 throw new InvalidOperationException("Trạng thái thiết bị đã thay đổi. Hãy xác thực và đăng nhập lại.");
             _authenticated = true;
             ShowPage(targetPage);
             UpdateButtonStates();
             SetStatus($"Đăng nhập thành công: {username}.", success: true);
             if (result.User.Role == UserRole.Administrator)
+            {
                 _adminPage.Dashboard.StartSession();
+                _ = ShowTwoFactorNoteAsync();
+            }
         }
-        catch
+        catch (Exception ex)
         {
             // Server có thể đã tạo token/phiên dù Client chưa mở được Dashboard.
-            // Đóng đúng kết nối của lần đăng nhập này để Server dọn phiên khi ngắt kết nối.
-            // Không đóng kết nối mới được tạo bởi reconnect.
-            if (serverAccepted && ReferenceEquals(_client, source))
+            // Bị từ chối vì nghiệp vụ (hết tiền, máy bận): đăng xuất và ở lại trang đăng nhập.
+            // Lỗi khác: đóng đúng kết nối này để Server dọn phiên, không đóng kết nối mới do reconnect tạo.
+            if (serverAccepted && ReferenceEquals(_client, source) &&
+                !(ex is InvalidOperationException && await TryLogoutAfterRefusalAsync(source)))
             {
                 if (await ResetConnectionAsync(source) && !_isClosing)
                     ShowPage("machine");
@@ -153,12 +168,29 @@ internal sealed partial class ClientController
         }
     }
 
+    private async Task<bool> TryLogoutAfterRefusalAsync(IServerGateway source)
+    {
+        if (!CanOpenLogin || _isClosing) return false;
+        try
+        {
+            using var timeout = new CancellationTokenSource(ClientTimeouts.UserAction);
+            await CloseSessionOnServerAsync(source, "DangXuat", timeout.Token);
+            ClearSessionDisplay();
+            ShowPage("login");
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal async Task RequestOtpAsync()
     {
         if (!Require(_forgotPage.IdentifierInput, "Vui lòng nhập tên đăng nhập hoặc email.")) return;
         string identifier = _forgotPage.IdentifierInput.Text.Trim();
         _recoveryStage = RecoveryStage.None;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(ClientTimeouts.UserAction);
         PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
             NetworkMessageTypes.AuthForgotPassword,
             new RequestPasswordResetRequest(identifier, SelectedRole()),
@@ -191,7 +223,7 @@ internal sealed partial class ClientController
             SetStatus("Mã OTP phải gồm đúng 6 chữ số từ 0 đến 9.", error: true);
             return;
         }
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(ClientTimeouts.UserAction);
         PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
             NetworkMessageTypes.AuthVerifyOtp,
             new VerifyPasswordResetOtpRequest(
@@ -234,7 +266,7 @@ internal sealed partial class ClientController
         string password = _resetPage.NewPasswordInput.Text;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var timeout = new CancellationTokenSource(ClientTimeouts.UserAction);
             PasswordResetResponse result = await SendResultAsync<PasswordResetResponse>(
                 NetworkMessageTypes.AuthResetPassword,
                 new CompletePasswordResetRequest(

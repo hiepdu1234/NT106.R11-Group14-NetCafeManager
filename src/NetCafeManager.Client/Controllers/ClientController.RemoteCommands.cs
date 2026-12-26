@@ -3,6 +3,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NetCafeManager.Client.Networking;
+using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -12,13 +13,14 @@ internal sealed partial class ClientController
 {
     private CancellationTokenSource? _commandPollCancellation;
     private Task? _commandPollTask;
+    private readonly HashSet<Guid> _confirmedRemoteCommands = [];
 
     private void StartCommandPolling(IServerGateway source)
     {
-        // Cho phép kiểm thử Command Polling qua TCP thật.
-        if (_mock is null &&
-            Environment.GetEnvironmentVariable(
-                "NETCAFE_TEST_TCP_POLLING") != "1")
+        // Command Polling chạy mặc định trên cả TCP thật và Mock;
+        // có thể tắt tường minh qua NETCAFE_DISABLE_TCP_POLLING=1 khi chẩn đoán.
+        if (Environment.GetEnvironmentVariable(
+                "NETCAFE_DISABLE_TCP_POLLING") == "1")
         {
             return;
         }
@@ -97,6 +99,12 @@ internal sealed partial class ClientController
                 System.Diagnostics.Debug.WriteLine(
                     "Command Poll: success");
 
+                // Tài khoản bị khóa hoặc đổi mật khẩu: báo ngay, không chờ Heartbeat.
+                if (response.SessionStatus is { } sessionStatus)
+                {
+                    HandleBalanceStatusChanged(source, sessionStatus);
+                }
+
                 // Chuyển xử lý kết quả về UI.
                 // Không để vòng Polling chờ hộp thoại hoặc lệnh UI.
                 _view.BeginInvoke(new Action(async () =>
@@ -113,7 +121,8 @@ internal sealed partial class ClientController
                         await ProcessRemoteCommandAsync(
                             source,
                             response.PendingCommand,
-                            response.ComputerStatus);
+                            response.ComputerStatus,
+                            response.MaintenanceReason);
                     }
                     catch (Exception)
                     {
@@ -185,5 +194,24 @@ internal sealed partial class ClientController
         {
             cancellation.Dispose();
         }
+    }
+
+    private void CacheRemoteCommandResult(
+        Guid commandId,
+        RemoteCommandResultRequest acknowledgement)
+    {
+        if (!_remoteCommandResults.ContainsKey(commandId))
+        {
+            while (_remoteCommandResultOrder.Count >= MaxCachedRemoteCommandResults &&
+                   _remoteCommandResultOrder.TryDequeue(out Guid oldest))
+            {
+                _remoteCommandResults.Remove(oldest);
+                _confirmedRemoteCommands.Remove(oldest);
+            }
+
+            _remoteCommandResultOrder.Enqueue(commandId);
+        }
+
+        _remoteCommandResults[commandId] = acknowledgement;
     }
 }

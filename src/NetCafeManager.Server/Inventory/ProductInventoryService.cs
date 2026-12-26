@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Logging;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Inventory;
 
@@ -108,8 +110,9 @@ public sealed class ProductInventoryService
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
+            ServerLog.Error("DATABASE_WRITE_FAILED", "Khong luu duoc mat hang.", ex);
             return InventoryResult<ServiceItemSummary>.Failure(
                 "INVENTORY_SAVE_FAILED",
                 "Không thể lưu do tên bị trùng hoặc dữ liệu không hợp lệ.");
@@ -122,10 +125,18 @@ public sealed class ProductInventoryService
                 : "Đã cập nhật sản phẩm hoặc dịch vụ.");
     }
 
-    public async Task<InventoryResult<ServiceItemSummary>> AdjustStockAsync(
+    public Task<InventoryResult<ServiceItemSummary>> AdjustStockAsync(
         AuthenticatedUser actor,
         AdjustStockRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => AdjustStockCoreAsync(actor, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<InventoryResult<ServiceItemSummary>> AdjustStockCoreAsync(
+        AuthenticatedUser actor,
+        AdjustStockRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!AdministratorGuard.IsAdministrator(actor))
@@ -144,7 +155,7 @@ public sealed class ProductInventoryService
 
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
         string lockResource = $"NetCafeManager:Inventory:{request.ItemId}";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -157,6 +168,7 @@ public sealed class ProductInventoryService
             IF @LockResult < 0
                 THROW 51001, N'Không thể khóa sản phẩm để cập nhật tồn kho.', 1;
             """, cancellationToken);
+        await SqlConcurrency.LockServiceItemAsync(db, request.ItemId, cancellationToken);
 
         ServiceItem? item = await db.ServiceItems.SingleOrDefaultAsync(
             row => row.Id == request.ItemId,

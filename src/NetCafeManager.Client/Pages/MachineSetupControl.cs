@@ -31,6 +31,7 @@ internal sealed class MachineSetupControl : UserControl
     {
         DropDownStyle = ComboBoxStyle.DropDownList,
         AccessibleName = "Loại thiết bị",
+        FormattingEnabled = true,
         Font = new Font("Segoe UI", 11),
         Margin = new Padding(0, 5, 0, 13)
     };
@@ -53,6 +54,9 @@ internal sealed class MachineSetupControl : UserControl
             "Lưu cấu hình và xác thực thiết bị",
             isPrimary: true);
 
+    internal Button SetupWizardButton { get; } =
+        NewButton("Thiết lập lần đầu / Ghép máy bằng mã một lần");
+
     internal Button BackButton { get; } =
         NewButton("Quay lại đăng nhập");
 
@@ -62,6 +66,8 @@ internal sealed class MachineSetupControl : UserControl
     // 4. Các sự kiện giao tiếp với MainForm
 
     public event EventHandler? HandshakeRequested;
+
+    public event EventHandler? SetupWizardRequested;
 
     public event EventHandler? BackRequested;
 
@@ -107,6 +113,8 @@ internal sealed class MachineSetupControl : UserControl
 
         AddItem(page, HandshakeButton);
 
+        AddItem(page, SetupWizardButton);
+
         AddItem(page, MachineStatusLabel);
 
         AddItem(page, BackButton);
@@ -122,6 +130,11 @@ internal sealed class MachineSetupControl : UserControl
         HandshakeButton.Click += (_, _) =>
         {
             HandshakeRequested?.Invoke(this, EventArgs.Empty);
+        };
+
+        SetupWizardButton.Click += (_, _) =>
+        {
+            SetupWizardRequested?.Invoke(this, EventArgs.Empty);
         };
 
         ForgotPasswordButton.Click += (_, _) =>

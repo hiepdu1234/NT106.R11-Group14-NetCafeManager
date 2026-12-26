@@ -20,6 +20,13 @@ public sealed class DictionaryMachineKeyProvider : IMachineKeyProvider
                     nameof(keys));
             }
 
+            if (validated.Values.Any(other => other.AsSpan().SequenceEqual(key)))
+            {
+                throw new ArgumentException(
+                    $"Máy {normalizedName} dùng chung khóa với một máy khác. Mỗi máy phải có khóa riêng.",
+                    nameof(keys));
+            }
+
             validated.Add(normalizedName, key.ToArray());
         }
 

@@ -28,16 +28,14 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     private readonly TimeSpan _requestTimeout;
 
     private readonly TimeSpan _otpReplyTimeout;
-    private readonly TimeSpan _heartbeatQueueTimeout;
 
     internal TcpClientAgent(TimeSpan? connectTimeout = null, TimeSpan? queueTimeout = null,
         TimeSpan? requestTimeout = null)
     {
-        _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(10);
-        _queueTimeout = queueTimeout ?? TimeSpan.FromSeconds(10);
-        _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(10);
-        _otpReplyTimeout = requestTimeout ?? TimeSpan.FromSeconds(33);
-        _heartbeatQueueTimeout = queueTimeout ?? TimeSpan.FromSeconds(35);
+        _connectTimeout = connectTimeout ?? ClientTimeouts.Connect;
+        _queueTimeout = queueTimeout ?? ClientTimeouts.Queue;
+        _requestTimeout = requestTimeout ?? ClientTimeouts.Reply;
+        _otpReplyTimeout = requestTimeout ?? ClientTimeouts.OtpReply;
     }
 
     public event Action<TcpClientAgent, Exception>? HeartbeatFailed;
@@ -45,6 +43,9 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     public event Action<TcpClientAgent, MachineHeartbeatAck>? HeartbeatReceived;
 
     internal bool HasTransportFailed => Volatile.Read(ref _transportFailed);
+
+    /// <summary>Agreed with the server; written on every message, heartbeats included.</summary>
+    internal int? ProtocolVersion { get; set; }
 
     public bool IsDisposed => Volatile.Read(ref _disposeStarted) == 1;
 
@@ -134,11 +135,8 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        var queueTimeout = request.Type == NetworkMessageTypes.MachineHeartbeat
-            ? _heartbeatQueueTimeout
-            : _queueTimeout;
 
-        if (!await _requestLock.WaitAsync(queueTimeout, cancellationToken).ConfigureAwait(false))
+        if (!await _requestLock.WaitAsync(_queueTimeout, cancellationToken).ConfigureAwait(false))
             throw new TimeoutException("Quá thời gian chờ gửi yêu cầu TCP.");
         try
         {
@@ -146,6 +144,7 @@ internal sealed class TcpClientAgent : IAsyncDisposable
             if (_transportFailed) throw new IOException("Kết nối TCP không còn hợp lệ.");
             Stream stream = _stream
                 ?? throw new InvalidOperationException("Client chưa kết nối Server.");
+            request = request with { ProtocolVersion = request.ProtocolVersion ?? ProtocolVersion };
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken);
@@ -162,7 +161,8 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                     .ConfigureAwait(false);
                 NetworkMessage? response = await FrameProtocol.ReceiveAsync(
                     stream,
-                    timeout.Token).ConfigureAwait(false);
+                    timeout.Token,
+                    FrameProtocol.MaxResponseSize).ConfigureAwait(false);
 
                 if (response is null)
                 {
@@ -242,10 +242,12 @@ internal sealed class TcpClientAgent : IAsyncDisposable
     {
         try
         {
+            TimeSpan delay = HeartbeatDefaults.Interval;
             while (true)
             {
-                await Task.Delay(HeartbeatDefaults.Interval, cancellationToken)
+                await Task.Delay(delay, cancellationToken)
                     .ConfigureAwait(false);
+                long dueAt = System.Diagnostics.Stopwatch.GetTimestamp();
 
                 var request = new NetworkMessage(
                     Guid.NewGuid().ToString("N"),
@@ -276,6 +278,15 @@ internal sealed class TcpClientAgent : IAsyncDisposable
                     {
                         BalanceStatusChanged?.Invoke(this, balanceStatus);
                     }
+                }
+
+                // Count from when this one was due, not from its reply: the server drops a
+                // machine it has not heard from for 65 seconds, so waiting must not add up.
+                delay = HeartbeatDefaults.Interval -
+                    System.Diagnostics.Stopwatch.GetElapsedTime(dueAt);
+                if (delay < TimeSpan.Zero)
+                {
+                    delay = TimeSpan.Zero;
                 }
             }
         }

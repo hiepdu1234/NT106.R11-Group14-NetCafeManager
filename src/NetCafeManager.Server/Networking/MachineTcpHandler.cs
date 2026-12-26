@@ -1,6 +1,8 @@
 using System.Text.Json;
 using NetCafeManager.Server.Machines;
+using NetCafeManager.Server.Monitoring;
 using NetCafeManager.Shared.Administration;
+using NetCafeManager.Shared.Monitoring;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -15,6 +17,7 @@ public sealed class MachineTcpHandler
     private readonly MachineHeartbeatService _heartbeats;
     private readonly SessionTcpHandler? _sessions;
     private readonly IRemoteCommandDispatcher? _remoteCommands;
+    private readonly ProcessMonitoringService? _processMonitoring;
     private readonly TimeProvider _clock;
 
     public MachineTcpHandler(
@@ -22,7 +25,8 @@ public sealed class MachineTcpHandler
         MachineHeartbeatService heartbeats,
         SessionTcpHandler? sessions = null,
         IRemoteCommandDispatcher? remoteCommands = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ProcessMonitoringService? processMonitoring = null)
     {
         _handshakes = handshakes
             ?? throw new ArgumentNullException(nameof(handshakes));
@@ -30,6 +34,7 @@ public sealed class MachineTcpHandler
             ?? throw new ArgumentNullException(nameof(heartbeats));
         _sessions = sessions;
         _remoteCommands = remoteCommands;
+        _processMonitoring = processMonitoring;
         _clock = timeProvider ?? TimeProvider.System;
     }
 
@@ -58,6 +63,8 @@ public sealed class MachineTcpHandler
                 await RemoteCommandPollAsync(request, context, cancellationToken),
             NetworkMessageTypes.MachineRemoteCommandResult =>
                 await RemoteCommandResultAsync(request, context, cancellationToken),
+            NetworkMessageTypes.MachineProcessReport =>
+                await ProcessReportAsync(request, context, cancellationToken),
             _ => null
         };
     }
@@ -104,6 +111,14 @@ public sealed class MachineTcpHandler
         string? remoteIpAddress,
         CancellationToken cancellationToken)
     {
+        if (context.VerifiedMachine is not null)
+        {
+            return NetworkResponseFactory.Error(
+                request,
+                "MACHINE_ALREADY_VERIFIED",
+                "Máy trạm đã được xác thực trên kết nối này.");
+        }
+
         MachineHandshakeCompleteRequest? payload;
         try
         {
@@ -125,12 +140,11 @@ public sealed class MachineTcpHandler
                 payload.ChallengeId,
                 payload.ProofBase64,
                 remoteIpAddress,
-                cancellationToken);
+                cancellationToken,
+                context.ProgramVersion);
         if (result.IsSuccess && result.Value is not null)
         {
-            context.SetVerifiedMachine(
-                result.Value,
-                result.Value.VerifiedAt);
+            context.SetVerifiedMachine(result.Value, result.Value.VerifiedAt);
         }
 
         return NetworkResponseFactory.Result(request, result);
@@ -146,7 +160,7 @@ public sealed class MachineTcpHandler
             return NetworkResponseFactory.Error(
                 request,
                 "HEARTBEAT_MACHINE_REQUIRED",
-                "May tram phai hoan tat handshake truoc khi gui heartbeat.");
+                "Máy trạm phải hoàn tất handshake trước khi gửi heartbeat.");
         }
 
         MachineHeartbeatRequest? payload;
@@ -172,6 +186,15 @@ public sealed class MachineTcpHandler
         if (result.IsSuccess && result.Value is not null)
         {
             context.MarkHeartbeat(result.Value.ReceivedAt);
+
+            // The key was checked again just now. Without this a machine that stays on for
+            // more than eight hours would be cut off in the middle of a session.
+            VerifiedMachine machine = context.VerifiedMachine;
+            context.VerifiedMachine = machine with
+            {
+                VerifiedAt = result.Value.ReceivedAt,
+                ExpiresAt = result.Value.ReceivedAt + (machine.ExpiresAt - machine.VerifiedAt)
+            };
             if (_sessions is not null)
             {
                 SessionBalanceStatus? balance =
@@ -225,6 +248,14 @@ public sealed class MachineTcpHandler
         // the envelope or the client's timestamp. Do not mark a heartbeat here.
         SessionResult<RemoteCommandPollResponse> result =
             await _remoteCommands.PollAsync(machine, cancellationToken);
+        if (result.Value is { } response && context.DescribeRevocation() is { } revoked)
+        {
+            // Not cleared here: a client that ignores the field still learns it by heartbeat.
+            result = SessionResult<RemoteCommandPollResponse>.Success(
+                response with { SessionStatus = revoked },
+                result.Message);
+        }
+
         return NetworkResponseFactory.Result(request, result);
     }
 
@@ -269,16 +300,81 @@ public sealed class MachineTcpHandler
         return NetworkResponseFactory.Result(request, result);
     }
 
+    private async Task<NetworkMessage> ProcessReportAsync(
+        NetworkMessage request,
+        TcpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        if (context.VerifiedMachine is not { } machine || _processMonitoring is null)
+        {
+            return NetworkResponseFactory.Error(
+                request,
+                "PROCESS_MACHINE_REQUIRED",
+                "Máy trạm phải hoàn tất handshake trước khi gửi danh sách tiến trình.");
+        }
+
+        if (context.HeartbeatTimedOut || machine.ExpiresAt <= _clock.GetUtcNow())
+        {
+            return NetworkResponseFactory.Error(
+                request,
+                "PROCESS_VERIFICATION_EXPIRED",
+                "Xác thực máy trạm đã hết hạn. Vui lòng kết nối lại.");
+        }
+
+        ProcessReportRequest? payload;
+        try
+        {
+            if (request.Data.ValueKind != JsonValueKind.Object)
+            {
+                return InvalidRequest(request);
+            }
+
+            payload = request.Data.Deserialize<ProcessReportRequest>(JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return InvalidRequest(request);
+        }
+
+        if (payload is null || payload.Processes is null)
+        {
+            return InvalidRequest(request);
+        }
+
+        SessionResult<ProcessReportResponse> result =
+            await _processMonitoring.ReportProcessesAsync(
+                machine,
+                context.User,
+                payload,
+                cancellationToken);
+        return NetworkResponseFactory.Result(request, result);
+    }
+
+    /// <summary>
+    /// Stores that the machine is online. Needed when an older connection of the same machine
+    /// was cleaned up around this handshake; a heartbeat already restores exactly this state.
+    /// </summary>
+    internal Task ConfirmConnectedAsync(
+        TcpConnectionContext context,
+        CancellationToken cancellationToken = default) =>
+        context.VerifiedMachine is { } machine
+            ? _heartbeats.RecordAsync(machine, cancellationToken)
+            : Task.CompletedTask;
+
     public Task MarkDisconnectedAsync(
         TcpConnectionContext context,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.VerifiedMachine is null
-            ? Task.CompletedTask
-            : _heartbeats.MarkDisconnectedAsync(
-                context.VerifiedMachine,
-                cancellationToken);
+        if (context.VerifiedMachine is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        _processMonitoring?.ClearMachineSnapshot(context.VerifiedMachine.ComputerId);
+        return _heartbeats.MarkDisconnectedAsync(
+            context.VerifiedMachine,
+            cancellationToken);
     }
 
     private static NetworkMessage InvalidRequest(NetworkMessage request) =>

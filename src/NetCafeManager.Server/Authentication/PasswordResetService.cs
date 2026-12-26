@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Security;
 
@@ -80,7 +81,7 @@ public sealed class PasswordResetService
 
         await using (var db = new NetCafeDbContext(_options))
         await using (var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken))
         {
             account = await FindAccountAsync(db, identifier, request.Role, cancellationToken);
@@ -90,6 +91,7 @@ public sealed class PasswordResetService
                 return PasswordResetResponse.RequestAccepted();
             }
 
+            await SqlConcurrency.LockAccountAsync(db, account.Id, cancellationToken);
             PasswordResetOtp? latest = await db.PasswordResetOtps
                 .Where(otp => otp.AccountId == account.Id && !otp.IsUsed)
                 .OrderByDescending(otp => otp.CreatedAtUtc)
@@ -151,9 +153,16 @@ public sealed class PasswordResetService
         return PasswordResetResponse.RequestAccepted();
     }
 
-    public async Task<PasswordResetResponse> VerifyOtpAsync(
+    public Task<PasswordResetResponse> VerifyOtpAsync(
         VerifyPasswordResetOtpRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => VerifyOtpCoreAsync(request, cancellationToken),
+            cancellationToken);
+
+    private async Task<PasswordResetResponse> VerifyOtpCoreAsync(
+        VerifyPasswordResetOtpRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -168,7 +177,7 @@ public sealed class PasswordResetService
         DateTimeOffset now = _timeProvider.GetUtcNow();
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
 
         Account? account = await FindAccountAsync(db, identifier, request.Role, cancellationToken);
@@ -178,6 +187,7 @@ public sealed class PasswordResetService
             return InvalidOtp();
         }
 
+        await SqlConcurrency.LockAccountAsync(db, account.Id, cancellationToken);
         OtpValidation validation = await ValidateOtpAsync(
             db,
             account.Id,
@@ -192,9 +202,22 @@ public sealed class PasswordResetService
             : InvalidOtp();
     }
 
-    public async Task<PasswordResetResponse> CompleteAsync(
+    /// <summary>
+    /// Runs after the new password is stored, to end what the account still has open.
+    /// It must not throw.
+    /// </summary>
+    public Func<Guid, Task>? PasswordChanged { get; set; }
+
+    public Task<PasswordResetResponse> CompleteAsync(
         CompletePasswordResetRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => CompleteCoreAsync(request, cancellationToken),
+            cancellationToken);
+
+    private async Task<PasswordResetResponse> CompleteCoreAsync(
+        CompletePasswordResetRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -216,7 +239,7 @@ public sealed class PasswordResetService
 
         await using (var db = new NetCafeDbContext(_options))
         await using (var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken))
         {
             Account? account = await FindAccountAsync(db, identifier, request.Role, cancellationToken);
@@ -226,6 +249,7 @@ public sealed class PasswordResetService
                 return InvalidOtp();
             }
 
+            await SqlConcurrency.LockAccountAsync(db, account.Id, cancellationToken);
             OtpValidation validation = await ValidateOtpAsync(
                 db,
                 account.Id,
@@ -260,6 +284,11 @@ public sealed class PasswordResetService
         }
 
         _sessions.RevokeAllForUser(accountId);
+        if (PasswordChanged is { } notify)
+        {
+            await notify(accountId);
+        }
+
         return PasswordResetResponse.Completed();
     }
 

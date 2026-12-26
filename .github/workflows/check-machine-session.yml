@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/check-machine-session.yml
+      - database/migrations/**
       - src/NetCafeManager.Server/Machines/**
       - src/NetCafeManager.Server/Sessions/**
       - src/NetCafeManager.Shared/Sessions/**
@@ -26,7 +27,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
       - run: dotnet build NetCafeManager.sln --configuration Release -p:BuildInParallel=false
       - run: dotnet build tests/NetCafeManager.SessionSmoke --configuration Release -p:BuildInParallel=false
 
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
       - name: Run machine and session smoke test against SQL Server
         shell: bash
         run: |
@@ -55,7 +56,10 @@ jobs:
             sleep 2
           done
           sql -Q 'CREATE DATABASE [NetCafeManager_CI];' </dev/null
-          sql -d NetCafeManager_CI < database/migrations/001_initial_schema.sql
+          for migration in database/migrations/*.sql; do
+            echo "Applying $(basename "$migration")..."
+            sql -d NetCafeManager_CI < "$migration"
+          done
           sql -d NetCafeManager_CI < database/seed/001_seed_core.sql
           endpoint="$(docker port "$container_id" 1433/tcp)"
           port="${endpoint##*:}"

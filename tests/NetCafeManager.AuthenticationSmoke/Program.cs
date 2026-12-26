@@ -12,12 +12,11 @@ using NetCafeManager.Shared.Security;
 string connectionString = Environment.GetEnvironmentVariable("NETCAFE_AUTH_SMOKE_CONNECTION")
     ?? throw new InvalidOperationException("NETCAFE_AUTH_SMOKE_CONNECTION must be configured.");
 
-if (!string.Equals(
-    new SqlConnectionStringBuilder(connectionString).InitialCatalog,
-    "NetCafeManager_CI",
-    StringComparison.OrdinalIgnoreCase))
+string initialCatalog = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+if (!string.Equals(initialCatalog, "NetCafeManager_CI", StringComparison.OrdinalIgnoreCase) &&
+    !initialCatalog.Contains("_Test", StringComparison.OrdinalIgnoreCase))
 {
-    throw new InvalidOperationException("The smoke test requires the NetCafeManager_CI test database.");
+    throw new InvalidOperationException("The smoke test requires the NetCafeManager_CI or *_Test* test database.");
 }
 
 var options = new DbContextOptionsBuilder<NetCafeDbContext>()

@@ -21,6 +21,11 @@ public sealed record NetworkMessage(
     JsonElement Data
 )
 {
+    /// <summary>Null on a greeting and on messages from before versions existed.</summary>
+    [JsonPropertyName("protocolVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ProtocolVersion { get; init; }
+
     // Nullable during the migration: old messages do not contain these fields.
     [JsonPropertyName("sentAtUtc")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

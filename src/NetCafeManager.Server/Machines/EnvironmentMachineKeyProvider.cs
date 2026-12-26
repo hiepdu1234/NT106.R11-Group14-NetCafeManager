@@ -6,6 +6,13 @@ public static class EnvironmentMachineKeyProvider
 {
     public const string DefaultVariableName = "NETCAFE_MACHINE_KEYS_JSON";
 
+    public static IMachineKeyProvider? TryCreateOptional(
+        string variableName = DefaultVariableName)
+    {
+        string? json = Environment.GetEnvironmentVariable(variableName);
+        return string.IsNullOrWhiteSpace(json) ? null : Create(variableName);
+    }
+
     public static IMachineKeyProvider Create(
         string variableName = DefaultVariableName)
     {

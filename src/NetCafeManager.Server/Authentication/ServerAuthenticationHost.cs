@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using NetCafeManager.Server.Administration;
 using NetCafeManager.Server.Authentication.Registration;
+using NetCafeManager.Server.Authentication.TwoFactor;
 using NetCafeManager.Server.Networking;
 
 namespace NetCafeManager.Server.Authentication;
@@ -11,12 +13,17 @@ public sealed class ServerAuthenticationHost
     public AuthTcpHandler LoginHandler { get; }
     public PasswordResetTcpHandler PasswordResetHandler { get; }
     public RegistrationTcpHandler? RegistrationHandler { get; }
+    public TwoFactorTcpHandler TwoFactorHandler { get; }
 
-    private ServerAuthenticationHost(AuthenticationServices services, TimeProvider clock)
+    private ServerAuthenticationHost(
+        AuthenticationServices services,
+        AdministrativeAuditService audit,
+        TimeProvider clock)
     {
         Services = services;
-        LoginHandler = new AuthTcpHandler(services.Authentication);
+        LoginHandler = new AuthTcpHandler(services.Authentication, audit);
         PasswordResetHandler = new PasswordResetTcpHandler(services.PasswordReset);
+        TwoFactorHandler = new TwoFactorTcpHandler(services.TwoFactor, audit, clock);
         if (services.Registration is not null)
             RegistrationHandler = new RegistrationTcpHandler(services.Registration, clock);
     }
@@ -39,7 +46,10 @@ public sealed class ServerAuthenticationHost
                 secret, clock, configuration.PasswordHashIterations,
                 configuration.RegistrationEnabled ? registrationRepository : null,
                 configuration.RegistrationEnabled ? new MailKitRegistrationCodeSender(configuration.Smtp) : null);
-            return new ServerAuthenticationHost(services, clock);
+            return new ServerAuthenticationHost(
+                services,
+                new AdministrativeAuditService(configuration.ConnectionString, clock),
+                clock);
         }
         finally { CryptographicOperations.ZeroMemory(secret); }
     }

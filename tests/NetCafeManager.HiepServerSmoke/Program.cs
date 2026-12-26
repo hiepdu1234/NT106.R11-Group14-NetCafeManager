@@ -283,13 +283,20 @@ Add("real TCP frames route complete registration with test-only SQL/email adapte
         using NetworkStream stream = client.GetStream();
         async Task<RegistrationResponse> Send(string type, object payload)
         {
-            NetworkMessage request = Request(type, payload);
+            NetworkMessage response = await Exchange(Request(type, payload, "PC-07"));
+            return Result<RegistrationResponse>(response);
+        }
+        async Task<NetworkMessage> Exchange(NetworkMessage request)
+        {
             await FrameProtocol.SendAsync(stream, request);
             NetworkMessage response = await FrameProtocol.ReceiveAsync(stream).WaitAsync(TimeSpan.FromSeconds(10))
                 ?? throw new InvalidOperationException("Missing TCP response");
             Check(response.ReplyTo == request.Id);
-            return Result<RegistrationResponse>(response);
+            return response;
         }
+        // The server itself refuses a message that names another machine; handlers never see it.
+        Check(LegacyError(await Exchange(Request(RegistrationMessageTypes.RequestOtp, f.Profile()))) == "MACHINE_ID_MISMATCH");
+        Check(f.Sender.Sent.Count == 0);
         RegistrationResponse issued = await Send(RegistrationMessageTypes.RequestOtp, f.Profile());
         RegistrationResponse verified = await Send(RegistrationMessageTypes.VerifyOtp,
             new VerifyRegistrationOtpRequest(issued.RegistrationId!.Value, f.Sender.Sent.Single().Otp));

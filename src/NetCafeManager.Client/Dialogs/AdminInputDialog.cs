@@ -19,7 +19,7 @@ internal sealed class AdminInputDialog : Form
         Padding = new Padding(18)
     };
 
-    public AdminInputDialog(string title)
+    public AdminInputDialog(string title, string acceptText = "Lưu")
     {
         Text = title;
         StartPosition = FormStartPosition.CenterParent;
@@ -37,7 +37,7 @@ internal sealed class AdminInputDialog : Form
         };
         var save = new Button
         {
-            Text = "Lưu",
+            Text = acceptText,
             DialogResult = DialogResult.OK,
             AutoSize = true
         };
@@ -115,7 +115,8 @@ internal sealed class AdminInputDialog : Form
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Dock = DockStyle.Top,
-            Font = new Font("Segoe UI", 10.5f)
+            Font = new Font("Segoe UI", 10.5f),
+            FormattingEnabled = true // nếu tắt, sự kiện Format không chạy và ô hiện giá trị nội bộ
         };
         foreach (T value in values)
         {
@@ -129,6 +130,54 @@ internal sealed class AdminInputDialog : Form
             }
         };
         if (input.Items.Count > 0) input.SelectedIndex = 0;
+        AddField(label, input);
+        return input;
+    }
+
+    /// <summary>Ô ngày giờ chỉ dùng được khi đã đánh dấu; Enabled cho biết có hẹn hay không.</summary>
+    public DateTimePicker AddMoment(string question, DateTime suggestion)
+    {
+        CheckBox wanted = AddCheck(question, false);
+        var input = new DateTimePicker
+        {
+            Format = DateTimePickerFormat.Custom,
+            CustomFormat = "HH:mm  dd/MM/yyyy",
+            Value = suggestion,
+            Enabled = false,
+            Dock = DockStyle.Top,
+            Font = new Font("Segoe UI", 10.5f)
+        };
+        wanted.CheckedChanged += (_, _) => input.Enabled = wanted.Checked;
+        AddControl(input);
+        return input;
+    }
+
+    public CheckedListBox AddCheckedList<T>(
+        string label,
+        IEnumerable<T> values,
+        Func<T, string> display)
+        where T : notnull
+    {
+        var input = new CheckedListBox
+        {
+            CheckOnClick = true,
+            IntegralHeight = false,
+            Height = 150,
+            Dock = DockStyle.Top,
+            Font = new Font("Segoe UI", 10f),
+            FormattingEnabled = true
+        };
+        input.Format += (_, eventArgs) =>
+        {
+            if (eventArgs.ListItem is T item)
+            {
+                eventArgs.Value = display(item);
+            }
+        };
+        foreach (T value in values)
+        {
+            input.Items.Add(value);
+        }
         AddField(label, input);
         return input;
     }

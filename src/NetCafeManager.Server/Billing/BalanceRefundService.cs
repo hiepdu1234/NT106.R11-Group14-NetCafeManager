@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Logging;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Billing;
 using NetCafeManager.Shared.Sessions;
@@ -25,10 +27,18 @@ public sealed class BalanceRefundService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<BillingResult<BalanceRefundReceipt>> RefundAllAndCloseAsync(
+    public Task<BillingResult<BalanceRefundReceipt>> RefundAllAndCloseAsync(
         AuthenticatedUser actor,
         BalanceRefundRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => RefundAllAndCloseCoreAsync(actor, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<BillingResult<BalanceRefundReceipt>> RefundAllAndCloseCoreAsync(
+        AuthenticatedUser actor,
+        BalanceRefundRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
         ArgumentNullException.ThrowIfNull(request);
@@ -65,7 +75,7 @@ public sealed class BalanceRefundService
 
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
 
         await AcquireLockAsync(
@@ -76,6 +86,7 @@ public sealed class BalanceRefundService
             db,
             $"NetCafeManager:Refund:Account:{request.CustomerId:N}",
             cancellationToken);
+        await SqlConcurrency.LockAccountAsync(db, request.CustomerId, cancellationToken);
 
         BalanceRefund? previous = await db.BalanceRefunds
             .Include(row => row.Account)
@@ -173,8 +184,9 @@ public sealed class BalanceRefundService
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!SqlConcurrency.IsLockConflict(ex))
         {
+            ServerLog.Error("DATABASE_WRITE_FAILED", "Khong ghi duoc giao dich hoan tien.", ex);
             return Failure(
                 "REFUND_SAVE_FAILED",
                 "Khong the ghi nhan giao dich hoan tien. Hay kiem tra va thu lai.");

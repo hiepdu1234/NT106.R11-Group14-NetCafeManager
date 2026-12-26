@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Windows only because of the bitmap in QrCode.cs and the protected signing key. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetCafeManager.Shared\NetCafeManager.Shared.csproj" />
+    <ProjectReference Include="..\..\tools\NetCafeManager.UpdatePackager\NetCafeManager.UpdatePackager.csproj" />
+    <Compile Include="..\..\src\NetCafeManager.Client\Networking\*.cs" LinkBase="Client" />
+    <Compile Include="..\..\src\NetCafeManager.Client\Updates\*.cs" LinkBase="Client" />
+    <Compile Include="..\..\src\NetCafeManager.Client\DesktopSettings.cs" Link="Client\DesktopSettings.cs" />
+    <Compile Include="..\..\src\NetCafeManager.Client\UI\QrCode.cs" Link="Client\QrCode.cs" />
+  </ItemGroup>
+</Project>

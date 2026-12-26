@@ -13,6 +13,16 @@ internal sealed class MachineHandshakeRejectedException : InvalidOperationExcept
     internal MachineHandshakeRejectedException() : base("Server từ chối xác thực máy. Kiểm tra cấu hình thiết bị.") { }
 }
 
+/// <summary>This program and the server have no protocol version in common.</summary>
+internal sealed class ProtocolVersionRejectedException(string message) : InvalidOperationException(message);
+
+/// <summary>The server refused a dangerous command until the administrator confirms who they are.</summary>
+/// <param name="needsCode">True for a code of the authenticator app, false for the password.</param>
+internal sealed class StepUpRequiredException(string message, bool needsCode) : InvalidOperationException(message)
+{
+    internal bool NeedsCode { get; } = needsCode;
+}
+
 internal sealed class ServerCertificateRejectedException : System.Security.Authentication.AuthenticationException
 {
     internal ServerCertificateRejectedException(Exception inner)

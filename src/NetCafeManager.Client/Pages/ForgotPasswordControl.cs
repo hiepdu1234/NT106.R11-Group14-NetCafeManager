@@ -17,6 +17,7 @@ internal sealed class ForgotPasswordControl : UserControl
     {
         DropDownStyle = ComboBoxStyle.DropDownList,
         AccessibleName = "Vai trò tài khoản khôi phục",
+        FormattingEnabled = true,
         Font = new Font("Segoe UI", 11),
         Margin = new Padding(0, 5, 0, 13)
     };

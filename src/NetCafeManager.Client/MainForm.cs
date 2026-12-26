@@ -63,6 +63,8 @@ public sealed class MainForm : Form
     private readonly ResetPasswordControl _resetPage = new();
     private readonly ClientDashboardControl _clientPage = new();
     private readonly AdminPageControl _adminPage;
+    private readonly MaintenanceLockControl _maintenancePage = new();
+    private readonly MaintenanceLockControl _updatePage = new();
     private readonly ErrorProvider _errors = new();
     private Button? _reconnectButton;
     private string _currentPage = "";
@@ -80,6 +82,8 @@ public sealed class MainForm : Form
     internal ResetPasswordControl ResetPage => _resetPage;
     internal ClientDashboardControl ClientPage => _clientPage;
     internal AdminPageControl AdminPage => _adminPage;
+    internal MaintenanceLockControl MaintenancePage => _maintenancePage;
+    internal MaintenanceLockControl UpdatePage => _updatePage;
     internal IReadOnlyList<Button> Buttons => _buttons;
     internal Button? ReconnectButton => _reconnectButton;
     internal ErrorProvider Errors => _errors;
@@ -87,6 +91,9 @@ public sealed class MainForm : Form
     public MainForm() : this(() => new TcpServerGateway())
     {
     }
+
+    /// <summary>Được gọi một lần khi Server đã trả lời heartbeat của máy này.</summary>
+    internal void NotifyWhenOnline(Action? signal) => _controller.SignalOnline = signal;
 
     internal MainForm(Func<IServerGateway> gatewayFactory, MockScenario? mock = null)
     {
@@ -156,7 +163,10 @@ public sealed class MainForm : Form
         };
         var subtitle = new Label
         {
-            Text = _mockMode ? "Chỉ dùng dữ liệu thử nghiệm – không có Server thật" : "Đăng nhập chung cho khách hàng và quản trị viên",
+            Text = _mockMode
+                ? "Chỉ dùng dữ liệu thử nghiệm – không có Server thật"
+                : "Đăng nhập chung cho khách hàng và quản trị viên | Phiên bản " +
+                  ProtocolVersions.OfProgram(typeof(MainForm).Assembly),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.FromArgb(203, 213, 225),
@@ -222,6 +232,9 @@ public sealed class MainForm : Form
         _machinePage.HandshakeRequested += async (_, _) =>
             await _controller.ExecuteAsync(_controller.HandshakeAsync);
 
+        _machinePage.SetupWizardRequested += async (_, _) =>
+            await _controller.ExecuteAsync(_controller.OpenSetupWizardAsync);
+
         _machinePage.BackRequested += (_, _) =>
             ShowPage("login");
 
@@ -231,6 +244,7 @@ public sealed class MainForm : Form
         _buttons.AddRange(new[]
         {
             _machinePage.HandshakeButton,
+            _machinePage.SetupWizardButton,
             _machinePage.BackButton,
             _machinePage.ForgotPasswordButton
         });
@@ -297,8 +311,11 @@ public sealed class MainForm : Form
         RegisterPage("client-dashboard", _clientPage);
 
         _adminPage.LogoutRequested += async (_, _) => await _controller.ExecuteAsync(_controller.EndSessionAsync);
-        _buttons.Add(_adminPage.LogoutButton);
+        _adminPage.TwoFactorRequested += async (_, _) => await _controller.ExecuteAsync(_controller.OpenTwoFactorAsync);
+        _buttons.AddRange([_adminPage.LogoutButton, _adminPage.TwoFactorButton]);
         RegisterPage("admin-dashboard", _adminPage);
+        RegisterPage("maintenance", _maintenancePage);
+        RegisterPage("updating", _updatePage);
 
         // Forgot Password - Giai đoạn 2.5
 
@@ -361,6 +378,12 @@ public sealed class MainForm : Form
 
     internal void ShowPage(string key)
     {
+        // Khi máy bảo trì hoặc gặp sự cố, mọi trang khác đều bị thay bằng màn hình khóa.
+        if (_controller.IsMaintenanceLocked)
+            key = "maintenance";
+        else if (_controller.IsSwitchingProgram)
+            key = "updating";
+
         // Cấu hình đã lưu không đồng nghĩa với máy đã được Server xác thực.
         if (key == "login" && !_controller.CanOpenLogin)
             key = "machine";
@@ -465,6 +488,9 @@ public sealed class MainForm : Form
         return false;
     }
 
+    /// <summary>Loại máy do Server trả về, hiện ở trang thiết lập để biết vì sao không đổi được.</summary>
+    internal string? DeviceTypeNote;
+
     internal void RenderConnectionState(ConnectionDisplayState state)
     {
         (string text, Color color) = state switch
@@ -483,7 +509,8 @@ public sealed class MainForm : Form
         };
         _connectionStatus.Text = text;
         _connectionStatus.ForeColor = color;
-        _machinePage.MachineStatusLabel.Text = text.Replace('\n', ' ');
+        _machinePage.MachineStatusLabel.Text = text.Replace('\n', ' ') +
+            (state == ConnectionDisplayState.MachineVerified ? DeviceTypeNote : null);
         _machinePage.MachineStatusLabel.ForeColor = color;
     }
 }

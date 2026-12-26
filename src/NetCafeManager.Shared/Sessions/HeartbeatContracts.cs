@@ -1,3 +1,5 @@
+using NetCafeManager.Shared.Billing;
+
 namespace NetCafeManager.Shared.Sessions;
 
 public static class HeartbeatDefaults
@@ -21,7 +23,8 @@ public sealed record MachineHeartbeatAck(
     int NextHeartbeatAfterSeconds,
     SessionBalanceStatus? BalanceStatus = null,
     Administration.PendingRemoteCommand? PendingCommand = null,
-    string? ComputerStatus = null);
+    string? ComputerStatus = null,
+    string? MaintenanceReason = null);
 
 public sealed record SessionBalanceStatus(
     bool HasActiveSession,
@@ -29,4 +32,5 @@ public sealed record SessionBalanceStatus(
     bool SessionEnded,
     decimal RemainingBalance,
     TimeSpan EstimatedRemaining,
-    string Message);
+    string Message,
+    string WarningLevel = BalanceWarningLevels.None);

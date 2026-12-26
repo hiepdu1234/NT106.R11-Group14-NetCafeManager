@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Infrastructure.Security;
+using NetCafeManager.Server.Administration;
 using NetCafeManager.Server.Authentication;
 using NetCafeManager.Server.Billing;
 using NetCafeManager.Server.Customers;
@@ -93,7 +94,8 @@ try
         new ProductInventoryService(connectionString),
         new InvoiceService(connectionString),
         new BalanceRefundService(connectionString),
-        authentication.Authentication);
+        authentication.Authentication,
+        audit: new AdministrativeAuditService(connectionString));
     var context = new TcpConnectionContext
     {
         User = login.User,
@@ -143,18 +145,51 @@ try
     Require(savedPackage.IsSuccess && savedPackage.Value is not null,
         "TCP quản trị phải lưu được gói giờ.");
 
+    var topUpRequest = new TopUpRequest(
+        createdCustomerId,
+        savedPackage.Value!.Id,
+        "TCP smoke",
+        Guid.NewGuid());
     BillingResult<TopUpReceipt> topUp = Deserialize<BillingResult<TopUpReceipt>>(
         (await handler.HandleAsync(
-            Message(
-                NetworkMessageTypes.AdminTopUp,
-                new TopUpRequest(
-                    createdCustomerId,
-                    savedPackage.Value!.Id,
-                    "TCP smoke",
-                    Guid.NewGuid())),
+            Message(NetworkMessageTypes.AdminTopUp, topUpRequest),
             context))!);
     Require(topUp.IsSuccess && topUp.Value?.NewBalance == 50_000m,
         "TCP quản trị phải nạp đúng giá trị gói giờ.");
+    BillingResult<TopUpReceipt> repeated = Deserialize<BillingResult<TopUpReceipt>>(
+        (await handler.HandleAsync(
+            Message(NetworkMessageTypes.AdminTopUp, topUpRequest),
+            context))!);
+    Require(repeated.IsSuccess && repeated.Value?.NewBalance == 50_000m,
+        "Gửi lại cùng một mã nạp tiền không được cộng thêm.");
+
+    foreach (bool isActive in new[] { false, true })
+    {
+        CustomerResult<CustomerSummary> switched = Deserialize<CustomerResult<CustomerSummary>>(
+            (await handler.HandleAsync(
+                Message(
+                    NetworkMessageTypes.AdminCustomerUpdate,
+                    new UpdateCustomerRequest(
+                        createdCustomerId,
+                        $"new-{suffix}@example.test",
+                        "Khách hàng TCP smoke",
+                        isActive)),
+                context))!);
+        Require(switched.Value?.IsActive == isActive,
+            "TCP quản trị phải khóa và mở khóa được tài khoản.");
+    }
+
+    CustomerResult<CustomerSummary> duplicate = Deserialize<CustomerResult<CustomerSummary>>(
+        (await handler.HandleAsync(
+            Message(
+                NetworkMessageTypes.AdminCustomerCreate,
+                new CreateCustomerRequest(
+                    $"new-{suffix}",
+                    $"new-{suffix}@example.test",
+                    null,
+                    "MatKhau!123")),
+            context))!);
+    Require(!duplicate.IsSuccess, "Không được tạo trùng tài khoản.");
 
     InventoryResult<ServiceItemSummary> savedItem =
         Deserialize<InventoryResult<ServiceItemSummary>>(
@@ -230,6 +265,36 @@ try
                 context))!);
     Require(refundHistory.Count == 1,
         "TCP quản trị phải trả lịch sử hoàn tiền.");
+
+    List<AdministrativeAuditSummary> audits =
+        (await new AdministrativeAuditService(connectionString).ListRecentAsync(login.User!))
+        .Where(audit => audit.TargetId == $"new-{suffix}")
+        .OrderBy(audit => audit.Id)
+        .ToList();
+    (string Action, bool Succeeded, string Text)[] expected =
+    [
+        (NetworkMessageTypes.AdminCustomerCreate, true, "Đã tạo"),
+        (NetworkMessageTypes.AdminTopUp, true, "50.000 đ, số dư 50.000 đ"),
+        (NetworkMessageTypes.AdminTopUp, true, "đã được xử lý trước đó"),
+        (NetworkMessageTypes.AdminCustomerUpdate, true, "Đã khóa tài khoản."),
+        (NetworkMessageTypes.AdminCustomerUpdate, true, "Đã mở khóa tài khoản."),
+        (NetworkMessageTypes.AdminCustomerCreate, false, "đã được sử dụng"),
+        (NetworkMessageTypes.AdminRefundCreate, true, "hoàn 50.000 đ")
+    ];
+    Require(
+        audits.Count == expected.Length &&
+        audits.Zip(expected).All(pair =>
+            pair.First.Action == pair.Second.Action &&
+            pair.First.Succeeded == pair.Second.Succeeded &&
+            pair.First.TargetType == "Account" &&
+            pair.First.AdministratorUsername == $"admin-{suffix}" &&
+            pair.First.Description.Contains(pair.Second.Text)),
+        "Nhật ký quản trị phải ghi đủ tạo, khóa, nạp và hoàn tiền: " +
+        string.Join(" | ", audits.Select(audit => $"{audit.Action} {audit.Succeeded} {audit.Description}")));
+    Require(
+        audits.All(audit => !audit.Description.Contains("MatKhau!123") &&
+                            !audit.Description.Contains("@example.test")),
+        "Nhật ký quản trị không được chứa mật khẩu hay email.");
 }
 finally
 {
