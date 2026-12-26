@@ -219,11 +219,13 @@ public sealed class SqlServerBackupRestoreService
             // Windows is short of memory it waits for that, seen up to 14 seconds, and every
             // query of the real database queues behind it. One table at a time asks for 1 MB.
             // Nobody else uses this copy, so it can be locked instead of checked in a snapshot.
+            // Without the extended checks, a table with an index on a computed column, such as
+            // TAI_KHOAN, gets none of its indexes compared with its rows.
             command.CommandText = """
                 DECLARE @check nvarchar(max) = N'';
                 SELECT @check += N'DBCC CHECKTABLE(N''' +
                     REPLACE(QUOTENAME(SCHEMA_NAME(schema_id)) + N'.' + QUOTENAME(name), N'''', N'''''') +
-                    N''') WITH NO_INFOMSGS, TABLOCK; '
+                    N''') WITH NO_INFOMSGS, TABLOCK, EXTENDED_LOGICAL_CHECKS; '
                 FROM sys.tables;
                 EXEC (@check);
                 DBCC CHECKCATALOG WITH NO_INFOMSGS;

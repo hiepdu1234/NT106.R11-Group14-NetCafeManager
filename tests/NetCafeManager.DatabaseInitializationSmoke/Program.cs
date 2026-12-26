@@ -17,15 +17,17 @@ if (!builder.InitialCatalog.Contains("test", StringComparison.OrdinalIgnoreCase)
 
 var initializer = new SqlServerDatabaseInitializer();
 var options = new DatabaseSetupOptions(connectionString);
+string migrations = Path.Combine(AppContext.BaseDirectory, "DatabaseMigrations");
+int migrationCount = Directory.GetFiles(migrations, "*.sql").Length;
 
 // Two concurrent initializers must serialize and apply every migration only once.
 DatabaseInitializationResult[] concurrent = await Task.WhenAll(
     initializer.InitializeAsync(options, CancellationToken.None),
     initializer.InitializeAsync(options, CancellationToken.None));
 if (concurrent.Any(result => !result.IsSuccess) ||
-    concurrent.Sum(result => result.AppliedMigrations.Count) != 11)
+    concurrent.Sum(result => result.AppliedMigrations.Count) != migrationCount)
 {
-    Console.Error.WriteLine("Concurrent initialization failed or migration count was not exactly ten.");
+    Console.Error.WriteLine($"Concurrent initialization failed or migration count was not exactly {migrationCount}.");
     foreach (DatabaseInitializationResult result in concurrent)
         Console.Error.WriteLine($"{result.CurrentStep}: {result.ErrorCode} - {result.Message}");
     return 1;
@@ -34,7 +36,7 @@ if (concurrent.Any(result => !result.IsSuccess) ||
 await using (var connection = new SqlConnection(connectionString))
 {
     await connection.OpenAsync();
-    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", 10);
+    await AssertCountAsync(connection, "dbo.SCHEMA_MIGRATIONS", migrationCount);
     await AssertCountAsync(connection, "dbo.TAI_KHOAN", 0);
     await AssertCountAsync(connection, "dbo.MAY_TINH", 0);
     await AssertCountAsync(connection, "dbo.DICH_VU", 0);
@@ -47,6 +49,31 @@ if (!second.IsSuccess || second.AppliedMigrations.Count != 0)
 {
     Console.Error.WriteLine($"Second initialization failed or reran migrations: {second.Message}");
     return 1;
+}
+
+// Git may give the same files other line endings. That is not a changed migration.
+foreach (string lineEnding in new[] { "\n", "\r\n" })
+{
+    string sameContent = Path.Combine(Path.GetTempPath(), "NetCafeManager-LineEnding-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(sameContent);
+    try
+    {
+        foreach (string file in Directory.GetFiles(migrations, "*.sql"))
+        {
+            string sql = await File.ReadAllTextAsync(file);
+            await File.WriteAllTextAsync(Path.Combine(sameContent, Path.GetFileName(file)),
+                sql.Replace("\r\n", "\n").Replace("\n", lineEnding));
+        }
+
+        DatabaseInitializationResult again = await initializer.InitializeAsync(
+            new DatabaseSetupOptions(connectionString, sameContent), CancellationToken.None);
+        if (!again.IsSuccess || again.AppliedMigrations.Count != 0)
+            throw new InvalidOperationException($"Other line endings were taken for changed migrations: {again.Message}");
+    }
+    finally
+    {
+        Directory.Delete(sameContent, recursive: true);
+    }
 }
 
 // A previously applied migration whose file content changes must be rejected.
@@ -103,8 +130,75 @@ finally
     Directory.Delete(failureDirectory, recursive: true);
 }
 
-Console.WriteLine("PASS: first initialization, account creation timestamp, no demo rows, idempotent rerun, concurrent lock, checksum validation, and migration rollback.");
+// A database made by the migrations of the main branch of 2026-12-24 is upgraded with its data.
+var fromMain = new SqlConnectionStringBuilder(connectionString) { Pooling = false };
+fromMain.InitialCatalog += "_FromMain";
+string published = Path.Combine(Path.GetTempPath(), "NetCafeManager-Published-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(published);
+try
+{
+    foreach (string file in Directory.GetFiles(migrations, "*.sql")
+        .Where(file => string.CompareOrdinal(Path.GetFileName(file), "008a") < 0))
+        File.Copy(file, Path.Combine(published, Path.GetFileName(file)));
+    const string replaced = "007_local_setup_registration_and_outbox.sql";
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", replaced), Path.Combine(published, replaced), overwrite: true);
+
+    // The older server required the tables of that time only.
+    DatabaseInitializationResult old = await initializer.InitializeAsync(
+        new DatabaseSetupOptions(fromMain.ConnectionString, published, RequiredTables: ["REGISTRATION_OTP"]),
+        CancellationToken.None);
+    if (!old.IsSuccess || old.AppliedMigrations.Count != 8)
+        throw new InvalidOperationException($"The published migrations did not run: {old.Message}");
+
+    await using var connection = new SqlConnection(fromMain.ConnectionString);
+    await connection.OpenAsync();
+    await ExecuteAsync(connection, """
+        INSERT dbo.MAY_TINH (TenMay) VALUES (N'MAY-01');
+        INSERT dbo.REGISTRATION_OTP (Id, Identifier, Email, OtpHash, ExpiresAtUtc, ResendAvailableAtUtc, CreatedAtUtc)
+        VALUES (NEWID(), N'cu', N'cu@example.invalid', 'x', SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME());
+        """);
+
+    DatabaseInitializationResult upgraded = await initializer.InitializeAsync(
+        new DatabaseSetupOptions(fromMain.ConnectionString), CancellationToken.None);
+    if (!upgraded.IsSuccess || upgraded.AppliedMigrations.Count != migrationCount - 8)
+        throw new InvalidOperationException($"A database of the main branch was not upgraded: {upgraded.Message}");
+
+    // The current server writes registrations without the two replaced columns.
+    await ExecuteAsync(connection, """
+        INSERT dbo.REGISTRATION_OTP (Id, FullName, Username, Email, OtpHashBase64, ExpiresAtUtc, ResendAvailableAtUtc, CreatedAtUtc)
+        VALUES (NEWID(), N'Moi', N'moi', N'moi@example.invalid', 'x', SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME());
+        """);
+    await AssertCountAsync(connection, "dbo.REGISTRATION_OTP", 2);
+    await AssertCountAsync(connection, "dbo.MAY_TINH", 1);
+    await AssertCountAsync(connection, "dbo.MACHINE_ENROLLMENT_TOKENS", 0);
+    await AssertColumnExistsAsync(connection, "dbo", "MAY_TINH", "ProtectedKeyBase64");
+    await AssertColumnExistsAsync(connection, "dbo", "MACHINE_ENROLLMENT_TOKENS", "DeviceType");
+}
+finally
+{
+    Directory.Delete(published, recursive: true);
+    await using var master = new SqlConnection(
+        new SqlConnectionStringBuilder(fromMain.ConnectionString) { InitialCatalog = "master" }.ConnectionString);
+    await master.OpenAsync();
+    string quoted = "[" + fromMain.InitialCatalog.Replace("]", "]]") + "]";
+    await ExecuteAsync(master, $"""
+        IF DB_ID(N'{fromMain.InitialCatalog.Replace("'", "''")}') IS NOT NULL
+        BEGIN
+            ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+            DROP DATABASE {quoted};
+        END;
+        """);
+}
+
+Console.WriteLine("PASS: first initialization, account creation timestamp, no demo rows, idempotent rerun, concurrent lock, line endings, checksum validation, migration rollback, and upgrade of a database of the main branch.");
 return 0;
+
+static async Task ExecuteAsync(SqlConnection connection, string sql)
+{
+    await using var command = connection.CreateCommand();
+    command.CommandText = sql;
+    await command.ExecuteNonQueryAsync();
+}
 
 static async Task AssertCountAsync(SqlConnection connection, string table, int expected)
 {

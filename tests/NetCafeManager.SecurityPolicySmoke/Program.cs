@@ -80,7 +80,7 @@ try
         await world.CreateOldDatabaseAsync(AdminPassword, CustomerPassword);
         DatabaseInitializationResult upgraded = await new SqlServerDatabaseInitializer().InitializeAsync(
             new DatabaseSetupOptions(connection), CancellationToken.None);
-        Check(upgraded.IsSuccess && upgraded.AppliedMigrations.Count == 3, upgraded.Message);
+        Check(upgraded.IsSuccess && upgraded.AppliedMigrations.Count == 5, upgraded.Message);
         Check(await world.DeviceTypeAsync("MAY-CU") == "Client", "MAY-CU has customer sessions and must be Client.");
         Check(await world.DeviceTypeAsync("QUAY-CU") is null, "QUAY-CU must stay undecided.");
     });

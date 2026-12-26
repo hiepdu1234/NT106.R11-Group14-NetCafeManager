@@ -63,7 +63,8 @@ internal sealed class World(string connection)
         Directory.CreateDirectory(old);
         try
         {
-            foreach (string file in Directory.GetFiles(source, "*.sql").Where(file => string.CompareOrdinal(Path.GetFileName(file), "009") < 0))
+            // 008a came after 011, so that database did not have it.
+            foreach (string file in Directory.GetFiles(source, "*.sql").Where(file => string.CompareOrdinal(Path.GetFileName(file), "008a") < 0))
                 File.Copy(file, Path.Combine(old, Path.GetFileName(file)));
             DatabaseInitializationResult result = await new SqlServerDatabaseInitializer().InitializeAsync(
                 new DatabaseSetupOptions(connection, old), CancellationToken.None);

@@ -6,4 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NetCafeManager.Infrastructure\NetCafeManager.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="Fixtures\*.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

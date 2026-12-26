@@ -21,7 +21,8 @@ internal sealed class OperationsScenarios(World world, string password, Action<b
         if (string.Equals(computer as string, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
         {
             await run("Backup: restored and checked before it counts, then old copies go", BackingUp);
-            await run("Backup: damage that no checksum shows is found by the restore test", Damaged);
+            await run("Backup: damage that no checksum shows is found by the restore test", () => Damaged("UQ_TAI_KHOAN_TenDangNhap"));
+            await run("Backup: the same in an index on a computed column", () => Damaged("UX_TAI_KHOAN_TenDangNhapNormalized"));
             await run("Backup: due when the newest is too old, whatever the clock did", Schedule);
             await run("Backup: a failure is reported, keeps the old copies and is tried again", Failure);
             await run("Backup: over the network, for administrators only, one at a time", BackupOverTcp);
@@ -81,7 +82,7 @@ internal sealed class OperationsScenarios(World world, string password, Action<b
         }
     }
 
-    private async Task Damaged()
+    private async Task Damaged(string index)
     {
         using var folder = new TemporaryFolder();
         string seed = Path.Combine(folder.Path, "goc.bak");
@@ -98,11 +99,12 @@ internal sealed class OperationsScenarios(World world, string password, Action<b
                 SELECT TOP (1) @page = p.allocated_page_page_id
                 FROM sys.indexes i
                 CROSS APPLY sys.dm_db_database_page_allocations(DB_ID(), i.object_id, i.index_id, NULL, 'DETAILED') p
-                WHERE i.object_id = OBJECT_ID(N'dbo.TAI_KHOAN') AND i.type = 2 AND i.is_unique = 1 AND i.has_filter = 0
+                WHERE i.object_id = OBJECT_ID(N'dbo.TAI_KHOAN') AND i.name = @index
                   AND p.page_type = 2 AND p.page_level = 0;
+                IF @page IS NULL THROW 51000, 'The index to damage has no page.', 1;
                 SET @s = CONCAT(N'DBCC WRITEPAGE(', @database, N', 1, ', @page, N', 97, 4, 0x7F7F7F7F, 0) WITH NO_INFOMSGS');
                 EXEC (@s);
-                """);
+                """, ("@index", index));
             DatabaseBackupJob job = new(broken.ConnectionString, new BackupOptions { Directory = folder.Path }, new ManualClock());
             check(await job.RunDueAsync(CancellationToken.None), "It must be tried.");
             BackupStatus status = job.GetStatus();

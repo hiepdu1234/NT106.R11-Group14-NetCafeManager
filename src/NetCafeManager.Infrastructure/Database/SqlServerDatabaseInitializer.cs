@@ -19,6 +19,20 @@ public sealed class SqlServerDatabaseInitializer : IDatabaseInitializer
         @"^\s*GO\s*(?:--.*)?$",
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
 
+    /// <summary>
+    /// Checksums of earlier published contents of a migration, with LF and with CRLF. What they
+    /// lack is added by a later migration, so a database that has them can be upgraded.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> ReplacedContents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // The shape on the main branch on 2026-12-24, completed by migration 008a.
+        ["007_local_setup_registration_and_outbox.sql"] =
+        [
+            "3FAF4EA9154D604BD8EB858F0210DF000CB5832ED62E79A11DE094233E000032",
+            "478F2D0D0A1F7339A43E64C9B1AA1BCA8C043276CDE22B9AEEB323F43E2D58BD"
+        ]
+    };
+
     public async Task<DatabaseInitializationResult> InitializeAsync(
         DatabaseSetupOptions options,
         CancellationToken cancellationToken)
@@ -127,14 +141,14 @@ public sealed class SqlServerDatabaseInitializer : IDatabaseInitializer
                     cancellationToken.ThrowIfCancellationRequested();
                     string migrationName = Path.GetFileName(file);
                     string sql = await File.ReadAllTextAsync(file, Encoding.UTF8, cancellationToken);
-                    string checksum = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
+                    string checksum = ChecksumOf(WithLineFeeds(sql));
 
                     step = $"CheckMigration:{migrationName}";
                     string? existingChecksum = await GetAppliedChecksumAsync(
                         connection, migrationName, cancellationToken);
                     if (existingChecksum is not null)
                     {
-                        if (!string.Equals(existingChecksum, checksum, StringComparison.OrdinalIgnoreCase))
+                        if (!IsKnownContent(migrationName, sql, existingChecksum))
                         {
                             return Failure(step, "MIGRATION_CHECKSUM_MISMATCH",
                                 $"Migration {migrationName} đã được áp dụng nhưng nội dung file đã thay đổi. " +
@@ -337,6 +351,28 @@ IF @Result < 0 THROW 51000, 'Cannot acquire database initialization lock.', 1;";
         }
         catch { /* Closing the SQL connection also releases a session-owned lock. */ }
     }
+
+    /// <summary>
+    /// Git changes the line endings of a file from one computer to the next. That is not a
+    /// change of the migration, and databases of earlier versions recorded either kind.
+    /// </summary>
+    private static bool IsKnownContent(string migrationName, string sql, string existingChecksum)
+    {
+        string withLineFeeds = WithLineFeeds(sql);
+        string[] known =
+        [
+            ChecksumOf(withLineFeeds),
+            ChecksumOf(withLineFeeds.Replace("\n", "\r\n", StringComparison.Ordinal)),
+            ChecksumOf(sql),
+            .. ReplacedContents.GetValueOrDefault(migrationName, [])
+        ];
+        return known.Contains(existingChecksum, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string WithLineFeeds(string sql) => sql.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+    private static string ChecksumOf(string sql) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sql)));
 
     private static IEnumerable<string> SplitBatches(string sql)
     {

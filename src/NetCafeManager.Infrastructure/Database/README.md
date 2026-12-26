@@ -17,7 +17,9 @@ Safety behavior:
   SHA-256 checksum, and application version.
 - A migration and its history row are committed in one outer transaction.
 - `GO` separators are split into batches on the same SQL connection.
-- An already-applied migration with a changed checksum stops initialization.
+- An already-applied migration with a changed checksum stops initialization. Other
+  line endings (LF or CRLF) are not a change. The first published migration 007 is
+  also accepted: migration 008a adds what it lacks.
 - An existing application schema without trustworthy migration history stops
   initialization. Do not delete or recreate that database; inspect it and establish
   a verified migration baseline first.
@@ -36,6 +38,7 @@ $env:NETCAFE_TEST_DB_CONNECTION = "Server=.\\SQLEXPRESS;Database=NetCafeManager_
 dotnet run --project tests/NetCafeManager.DatabaseInitializationSmoke
 ```
 
-The smoke test expects a fresh empty database. It verifies all seven migrations,
-absence of demo account/computer/product rows, and that a second initializer run
-applies zero migrations.
+The smoke test expects a fresh empty database. It verifies every migration,
+absence of demo account/computer/product rows, that a second initializer run
+applies zero migrations, and that a database made by the first published migration
+007 is upgraded (in a second database, `<name>_FromMain`, which it drops again).

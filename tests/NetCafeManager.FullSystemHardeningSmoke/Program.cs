@@ -245,11 +245,11 @@ if (!string.IsNullOrWhiteSpace(testDbConnection))
         string backupFile = Path.Combine(backupDir, $"netcafe_e2e_{Guid.NewGuid():N}.bak");
         try
         {
-            // 1. Auto-initialize database (10 migrations)
+            // 1. Auto-initialize database
             var initializer = new SqlServerDatabaseInitializer();
             DatabaseInitializationResult initResult = await initializer.InitializeAsync(
                 new DatabaseSetupOptions(testDbConnection), CancellationToken.None);
-            Check(initResult.IsSuccess && initResult.AppliedMigrations.Count == 11, initResult.Message);
+            Check(initResult.IsSuccess && initResult.AppliedMigrations.Count == 13, initResult.Message);
 
             byte[] masterSecret = RandomNumberGenerator.GetBytes(32);
             using var keyProtector = new MachineKeyProtector(masterSecret);
