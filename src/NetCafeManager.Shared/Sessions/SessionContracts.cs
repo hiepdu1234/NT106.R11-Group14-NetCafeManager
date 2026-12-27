@@ -10,6 +10,13 @@ public static class ComputerStatuses
     public const string Disconnected = "MatKetNoi";
 }
 
+/// <summary>Kept by the server for each machine; a client can only read it.</summary>
+public static class MachineDeviceTypes
+{
+    public const string Client = "Client";
+    public const string Administration = "Administration";
+}
+
 public static class UsageSessionStatuses
 {
     public const string InUse = "DangSuDung";
@@ -23,11 +30,15 @@ public sealed record MachineHandshakeChallenge(
     string NonceBase64,
     DateTimeOffset ExpiresAt);
 
+/// <param name="DeviceType">
+/// Null for a machine paired before the server kept types, until it is first used.
+/// </param>
 public sealed record VerifiedMachine(
     int ComputerId,
     string MachineName,
     DateTimeOffset VerifiedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? DeviceType = null);
 
 public sealed record UsageSessionSummary(
     long SessionId,

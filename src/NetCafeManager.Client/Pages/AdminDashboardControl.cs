@@ -11,7 +11,7 @@ using NetCafeManager.Client.Dialogs;
 
 namespace NetCafeManager.Client.Pages;
 
-internal sealed class AdminDashboardControl : UserControl
+internal sealed partial class AdminDashboardControl : UserControl
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
@@ -71,6 +71,7 @@ internal sealed class AdminDashboardControl : UserControl
         _tabs.SelectedIndex = 0;
         RefreshButtons();
         _ = LoadSelectedTabAsync();
+        StartHealthPolling();
     }
 
     public void Clear()
@@ -93,7 +94,21 @@ internal sealed class AdminDashboardControl : UserControl
         _machines.Rows.Clear();
         _audit.Rows.Clear();
         _packageItems.Clear();
+        ClearFeatureData();
+        ClearHealth();
+        ClearUpdates();
         RefreshButtons();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            Clear();
+            _healthTimer.Dispose();
+            _updateTimer.Dispose();
+        }
+        base.Dispose(disposing);
     }
 
     private void BuildLayout()
@@ -103,8 +118,13 @@ internal sealed class AdminDashboardControl : UserControl
         _tabs.TabPages.Add(BuildInventoryTab());
         _tabs.TabPages.Add(BuildInvoiceTab());
         _tabs.TabPages.Add(BuildMachineTab());
+        _tabs.TabPages.Add(BuildProcessMonitoringTab());
+        _tabs.TabPages.Add(BuildStatisticsTab());
         _tabs.TabPages.Add(BuildAuditTab());
+        _tabs.TabPages.Add(BuildHealthTab());
+        _tabs.TabPages.Add(BuildUpdateTab());
         Controls.Add(_tabs);
+        Controls.Add(_healthBanner);
         _tabs.SelectedIndexChanged += async (_, _) => await LoadSelectedTabAsync();
         RefreshButtons();
     }
@@ -203,20 +223,35 @@ internal sealed class AdminDashboardControl : UserControl
         ConfigureColumns(_machines,
             ("Id", "Mã máy", 60),
             ("Name", "Tên máy", 120),
+            ("DeviceType", "Loại máy", 80),
             ("IpAddress", "Địa chỉ IP", 120),
             ("Status", "Trạng thái", 100),
+            ("Connection", "Kết nối LAN", 105),
+            ("ActiveUsername", "Khách đang dùng", 130),
+            ("EstimatedRemaining", "Còn lại dự kiến", 115),
+            ("BalanceWarningLevel", "Cảnh báo số dư", 120),
             ("LastHeartbeat", "Heartbeat cuối", 150),
+            ("ProgramVersion", "Phiên bản", 72),
             ("ActiveSession", "Đang có phiên", 90),
+            ("KeyState", "Khóa máy", 95),
+            ("CloudSync", "Đồng bộ Cloud", 145),
             ("Reason", "Lý do", 180));
 
         return CreateTab(
             "Máy trạm",
             _machines,
             ("Làm mới", () => LoadMachinesAsync()),
+            ("Cấp mã ghép máy", IssueMachineEnrollmentAsync),
+            ("Thu hồi khóa", RevokeMachineKeyAsync),
             ("Đổi trạng thái", SetMachineStatusAsync),
             ("Lịch sử trạng thái", ShowMachineHistoryAsync),
             ("Khóa máy", () => QueueRemoteCommandAsync(RemoteCommandTypes.LockComputer)),
+            ("Mở khóa", () => QueueRemoteCommandAsync(RemoteCommandTypes.UnlockComputer)),
             ("Đăng xuất máy", () => QueueRemoteCommandAsync(RemoteCommandTypes.LogoutComputer)),
+            ("Tắt máy", () => QueueRemoteCommandAsync(RemoteCommandTypes.ShutdownComputer)),
+            ("Khởi động lại", () => QueueRemoteCommandAsync(RemoteCommandTypes.RestartComputer)),
+            ("Bật máy (WoL)", WakeMachineAsync),
+            ("Thông số Host LAN", ShowHostLanInfoAsync),
             ("Lịch sử lệnh", ShowRemoteCommandHistoryAsync));
     }
 
@@ -225,6 +260,7 @@ internal sealed class AdminDashboardControl : UserControl
         ConfigureColumns(_audit,
             ("Id", "Mã", 55),
             ("Administrator", "Quản trị viên", 110),
+            ("SourceMachine", "Máy nguồn", 95),
             ("Action", "Hành động", 150),
             ("Target", "Đối tượng", 120),
             ("Succeeded", "Thành công", 75),
@@ -239,7 +275,7 @@ internal sealed class AdminDashboardControl : UserControl
 
     private TabPage CreateTab(
         string title,
-        DataGridView grid,
+        Control body,
         params (string Text, Func<Task> Action)[] actions)
     {
         var page = new TabPage(title) { Padding = new Padding(8) };
@@ -262,6 +298,7 @@ internal sealed class AdminDashboardControl : UserControl
             var button = new Button
             {
                 Text = text,
+                UseMnemonic = false,
                 AutoSize = true,
                 Height = 34,
                 Margin = new Padding(0, 0, 7, 5)
@@ -270,7 +307,8 @@ internal sealed class AdminDashboardControl : UserControl
             toolbar.Controls.Add(button);
             item.Buttons.Add(button);
         }
-        page.Controls.Add(grid);
+        body.Dock = DockStyle.Fill;
+        page.Controls.Add(body);
         page.Controls.Add(status);
         page.Controls.Add(toolbar);
         return page;
@@ -340,15 +378,16 @@ internal sealed class AdminDashboardControl : UserControl
             if (loading) item.State = AdminTabLoadState.Loaded;
             RenderState(item, loading ? "Đã tải dữ liệu" : "Thao tác đã kết thúc");
         }
-        catch (Exception)
+        catch (Exception error)
         {
             if (!ReferenceEquals(_session, session) || token.IsCancellationRequested) return;
             if (loading) item.State = AdminTabLoadState.Failed;
-            RenderState(item, loading ? (deadline?.IsCancellationRequested == true
+            RenderState(item, RefusalText(error) ?? (loading ? (deadline?.IsCancellationRequested == true
                 ? "Quá thời gian tải tab. Bấm Làm mới để thử lại."
                 : "Tải thất bại. Bấm Làm mới để thử lại.") :
-                "Thao tác thất bại hoặc chưa rõ kết quả. Làm mới để kiểm tra trước khi thực hiện lại.");
+                "Thao tác thất bại hoặc chưa rõ kết quả. Làm mới để kiểm tra trước khi thực hiện lại."));
             item.Status.ForeColor = Theme.Error;
+            _setStatus(item.Status.Text, true);
         }
         finally
         {
@@ -369,19 +408,21 @@ internal sealed class AdminDashboardControl : UserControl
             NetworkMessageTypes.AdminCustomerList,
             new { },
             cancellationToken);
+        GridPosition position = RememberPosition(_customers);
         _customers.Rows.Clear();
         foreach (CustomerSummary item in items)
         {
             _customers.Rows.Add(
                 item.Id,
                 item.Username,
-                item.FullName,
+                item.FullName ?? string.Empty,
                 item.Email,
                 $"{item.Balance:N0} đ",
                 item.IsActive ? "Có" : "Không");
             _customers.Rows[^1].Tag = item;
         }
         SelectFirst(_customers);
+        RestorePosition(_customers, position);
     }
 
     private async Task LoadPackagesAsync(CancellationToken cancellationToken = default)
@@ -392,6 +433,7 @@ internal sealed class AdminDashboardControl : UserControl
             cancellationToken);
         _packageItems.Clear();
         _packageItems.AddRange(items);
+        GridPosition position = RememberPosition(_packages);
         _packages.Rows.Clear();
         foreach (HourPackageSummary item in items)
         {
@@ -403,6 +445,7 @@ internal sealed class AdminDashboardControl : UserControl
                 item.IsActive ? "Có" : "Không");
         }
         SelectFirst(_packages);
+        RestorePosition(_packages, position);
     }
 
     private async Task LoadInventoryAsync(CancellationToken cancellationToken = default)
@@ -411,21 +454,23 @@ internal sealed class AdminDashboardControl : UserControl
             NetworkMessageTypes.AdminInventoryList,
             new { },
             cancellationToken);
+        GridPosition position = RememberPosition(_inventory);
         _inventory.Rows.Clear();
         foreach (ServiceItemSummary item in items)
         {
             _inventory.Rows.Add(
                 item.Id,
                 item.Name,
-                item.Type,
-                item.Unit,
+                ItemTypeText(item.Type),
+                item.Unit ?? string.Empty,
                 $"{item.UnitPrice:N0} đ",
-                item.StockQuantity,
-                item.ReferenceStockQuantity,
-                item.InventoryState);
+                item.StockQuantity!,
+                item.ReferenceStockQuantity!,
+                InventoryStateText(item.InventoryState));
             _inventory.Rows[^1].Tag = item;
         }
         SelectFirst(_inventory);
+        RestorePosition(_inventory, position);
     }
 
     private async Task LoadInvoicesAsync(CancellationToken cancellationToken = default)
@@ -434,6 +479,7 @@ internal sealed class AdminDashboardControl : UserControl
             NetworkMessageTypes.AdminInvoiceList,
             new { },
             cancellationToken);
+        GridPosition position = RememberPosition(_invoices);
         _invoices.Rows.Clear();
         foreach (InvoiceSummary item in items)
         {
@@ -444,10 +490,11 @@ internal sealed class AdminDashboardControl : UserControl
                 $"{item.ServiceCost:N0} đ",
                 $"{item.TotalAmount:N0} đ",
                 item.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm"),
-                item.Status);
+                InvoiceStatusText(item.Status));
             _invoices.Rows[^1].Tag = item;
         }
         SelectFirst(_invoices);
+        RestorePosition(_invoices, position);
     }
 
     private async Task CreateCustomerAsync()
@@ -698,24 +745,33 @@ internal sealed class AdminDashboardControl : UserControl
                 NetworkMessageTypes.AdminMachineList,
                 new { },
                 cancellationToken);
+        GridPosition position = RememberPosition(_machines);
         _machines.Rows.Clear();
         foreach (MachineAdminSummary item in items)
         {
             int index = _machines.Rows.Add(
                 item.Id,
                 item.Name,
+                DeviceTypeText(item.DeviceType),
                 item.IpAddress ?? string.Empty,
-                item.Status,
+                MachineStatusText(item.Status),
+                ConnectionText(item.ConnectionStatus),
+                item.ActiveUsername ?? string.Empty,
+                RemainingText(item.EstimatedRemaining),
+                WarningText(item.BalanceWarningLevel),
                 item.LastHeartbeatAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss")
                     ?? "Chưa có",
+                item.ProgramVersion ?? "—",
                 item.HasActiveSession ? "Có" : "Không",
+                KeyStateText(item),
+                CloudSyncText(item),
                 item.MaintenanceReason ?? string.Empty);
             DataGridViewRow row = _machines.Rows[index];
             row.Tag = item;
             row.DefaultCellStyle.BackColor = item.Status switch
             {
                 ComputerStatuses.Available => Color.Honeydew,
-                ComputerStatuses.InUse => Color.LightCyan,
+                ComputerStatuses.InUse => BalanceWarningColor(item.BalanceWarningLevel) ?? Color.LightCyan,
                 ComputerStatuses.Maintenance => Color.LemonChiffon,
                 ComputerStatuses.Incident => Color.MistyRose,
                 ComputerStatuses.Disconnected => Color.Gainsboro,
@@ -724,6 +780,8 @@ internal sealed class AdminDashboardControl : UserControl
             };
         }
         SelectFirst(_machines);
+        RestorePosition(_machines, position);
+        await ShowCloudSyncStateAsync(cancellationToken);
     }
 
     private async Task LoadAuditAsync(
@@ -734,12 +792,14 @@ internal sealed class AdminDashboardControl : UserControl
                 NetworkMessageTypes.AdminAuditList,
                 new { },
                 cancellationToken);
+        GridPosition position = RememberPosition(_audit);
         _audit.Rows.Clear();
         foreach (AdministrativeAuditSummary item in items)
         {
             int index = _audit.Rows.Add(
                 item.Id,
                 item.AdministratorUsername,
+                item.SourceMachine ?? string.Empty,
                 item.Action,
                 $"{item.TargetType}: {item.TargetId ?? "-"}",
                 item.Succeeded ? "Có" : "Không",
@@ -750,6 +810,7 @@ internal sealed class AdminDashboardControl : UserControl
                 item.Succeeded ? Color.Honeydew : Color.MistyRose;
         }
         SelectFirst(_audit);
+        RestorePosition(_audit, position);
     }
 
     private async Task SetMachineStatusAsync()
@@ -766,7 +827,7 @@ internal sealed class AdminDashboardControl : UserControl
         ComboBox status = dialog.AddCombo(
             "Trạng thái",
             statuses,
-            value => value);
+            MachineStatusText);
         status.SelectedItem = statuses.Contains(machine.Status)
             ? machine.Status
             : ComputerStatuses.Available;
@@ -800,7 +861,7 @@ internal sealed class AdminDashboardControl : UserControl
             Environment.NewLine,
             history.Select(item =>
                 $"{item.ChangedAt.ToLocalTime():dd/MM/yyyy HH:mm} | " +
-                $"{item.PreviousStatus} -> {item.NewStatus} | " +
+                $"{MachineStatusText(item.PreviousStatus)} -> {MachineStatusText(item.NewStatus)} | " +
                 $"{item.AdministratorUsername} | {item.Reason ?? "Không có lý do"}"));
         MessageBox.Show(
             FindForm(),
@@ -813,9 +874,14 @@ internal sealed class AdminDashboardControl : UserControl
     private async Task QueueRemoteCommandAsync(string commandType)
     {
         MachineAdminSummary machine = SelectedMachine();
-        string action = commandType == RemoteCommandTypes.LockComputer
-            ? "khóa"
-            : "đăng xuất tài khoản trên";
+        string action = commandType switch
+        {
+            RemoteCommandTypes.LockComputer => "khóa",
+            RemoteCommandTypes.UnlockComputer => "mở khóa",
+            RemoteCommandTypes.ShutdownComputer => "tắt",
+            RemoteCommandTypes.RestartComputer => "khởi động lại",
+            _ => "đăng xuất tài khoản trên"
+        };
         if (!ConfirmCommandDialog.Show(FindForm(), $"Gửi lệnh {action} máy {machine.Name}?"))
         {
             return;
@@ -827,6 +893,7 @@ internal sealed class AdminDashboardControl : UserControl
                 new QueueRemoteCommandRequest(machine.Id, commandType));
         EnsureSuccess(result.IsSuccess, result.Message);
         _setStatus(result.Message, false);
+        await LoadMachinesAsync();
         await LoadAuditAsync();
     }
 
@@ -841,9 +908,9 @@ internal sealed class AdminDashboardControl : UserControl
             Environment.NewLine,
             history.Select(item =>
                 $"{item.SentAt.ToLocalTime():dd/MM/yyyy HH:mm} | " +
-                $"{item.CommandType} | {item.Status} | " +
+                $"{CommandText(item.CommandType)} | {CommandResultText(item)} | " +
                 $"{item.AdministratorUsername}" +
-                (item.ErrorCode is null ? string.Empty : $" | Lỗi: {item.ErrorCode}")));
+                (item.ErrorCode is null or RemoteCommandPollDefaults.ExpiredErrorCode ? string.Empty : $" | Lỗi: {item.ErrorCode}")));
         MessageBox.Show(
             FindForm(),
             text.Length == 0 ? "Chưa có lệnh điều khiển." : text,
@@ -870,6 +937,9 @@ internal sealed class AdminDashboardControl : UserControl
         linked.Token.ThrowIfCancellationRequested();
         sessionToken.ThrowIfCancellationRequested();
         cancellationToken.ThrowIfCancellationRequested();
+        if (ResponseMetadata.ReadStatus(data) == false)
+            throw new InvalidOperationException(
+                ResponseMetadata.ReadString(data, "message") ?? "Server đã từ chối yêu cầu.");
         return data.Deserialize<T>(JsonOptions)
             ?? throw new InvalidDataException(
                 $"Server không trả dữ liệu {typeof(T).Name} hợp lệ.");
@@ -931,7 +1001,8 @@ internal sealed class AdminDashboardControl : UserControl
         SelectionMode = DataGridViewSelectionMode.FullRowSelect,
         MultiSelect = false,
         RowHeadersVisible = false,
-        BackgroundColor = Color.White
+        BackgroundColor = Color.White,
+        ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize
     };
 
     private static void ConfigureColumns(

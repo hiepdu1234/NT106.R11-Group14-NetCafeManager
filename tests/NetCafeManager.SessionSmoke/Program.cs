@@ -204,6 +204,8 @@ await using (var db = new NetCafeDbContext(options))
         persisted.EndReason == "HetTien" &&
         persisted.Account.Balance == 0m,
         "Phiên hết tiền phải được lưu trạng thái, lý do và số dư đồng bộ.");
+    Assert(persisted.UsageCost == 20_000m,
+        "Khi hết tiền, tiền giờ phải ghi đúng số đã thu, không phải số tính ra.");
 }
 
 timeProvider.Advance(TimeSpan.FromHours(8));
@@ -213,6 +215,57 @@ SessionResult<UsageSessionSummary> expiredMachine = await sessions.StartAsync(
 Assert(!expiredMachine.IsSuccess &&
        expiredMachine.ErrorCode == "SESSION_MACHINE_VERIFICATION_EXPIRED",
     "Kết quả handshake hết hạn phải bị từ chối.");
+
+// The server stops while a customer is playing and starts again an hour later.
+VerifiedMachine crashedMachine = await VerifyMachineAsync(
+    handshakes,
+    machine1.MachineName,
+    machine1Key,
+    "127.0.0.10");
+SessionResult<UsageSessionSummary> interrupted = await sessions.StartAsync(
+    client1,
+    crashedMachine);
+Assert(interrupted.IsSuccess && interrupted.Value is not null,
+    "Phải mở được phiên trước khi thử Server sập.");
+timeProvider.Advance(TimeSpan.FromMinutes(10));
+SessionResult<MachineHeartbeatAck> lastHeartbeat =
+    await new MachineHeartbeatService(connectionString, timeProvider).RecordAsync(crashedMachine);
+Assert(lastHeartbeat.IsSuccess, "Heartbeat trước khi Server sập phải được ghi.");
+DateTimeOffset lastSign = timeProvider.GetUtcNow();
+timeProvider.Advance(TimeSpan.FromHours(1));
+
+var restarted = new UsageSessionService(connectionString, 12_000m, timeProvider);
+Assert(await restarted.EndInterruptedAsync() >= 1,
+    "Server khởi động lại phải đóng phiên còn treo.");
+Assert(await restarted.EndInterruptedAsync() == 0,
+    "Phiên đã đóng không được đóng hay tính tiền lần nữa.");
+await using (var db = new NetCafeDbContext(options))
+{
+    UsageSession closed = await db.UsageSessions
+        .AsNoTracking()
+        .Include(row => row.Account)
+        .Include(row => row.Computer)
+        .SingleAsync(row => row.Id == interrupted.Value!.SessionId);
+    Assert(closed.EndedAtUtc == lastSign.UtcDateTime && closed.UsageCost == 2_000m,
+        "Chỉ được tính tiền tới heartbeat cuối, không tính lúc Server tắt.");
+    Assert(closed.Account.Balance == interrupted.Value!.RemainingBalance - 2_000m,
+        "Số dư phải giảm đúng tiền giờ của phiên bị ngắt.");
+    Assert(closed.EndReason == "ServerKhoiDongLai" &&
+           closed.Computer.Status == ComputerStatuses.Disconnected,
+        "Phải ghi đúng lý do và đưa máy về trạng thái mất kết nối.");
+}
+
+crashedMachine = await VerifyMachineAsync(
+    handshakes,
+    machine1.MachineName,
+    machine1Key,
+    "127.0.0.10");
+SessionResult<UsageSessionSummary> afterCrash = await restarted.StartAsync(
+    client1,
+    crashedMachine);
+Assert(afterCrash.IsSuccess && afterCrash.Value is not null,
+    "Khách phải đăng nhập lại được sau khi Server khởi động lại.");
+await restarted.EndAsync(client1, afterCrash.Value!.SessionId, "DangXuat");
 
 Console.WriteLine("Machine handshake and usage session smoke test passed.");
 

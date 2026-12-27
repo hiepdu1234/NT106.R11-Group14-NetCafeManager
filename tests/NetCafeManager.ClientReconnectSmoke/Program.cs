@@ -21,7 +21,8 @@ await RequireConnectionFailureAsync(
     originalClient,
     "Client cu phai nhan biet socket da bi dong khi Server dung.");
 
-await using var reconnectingClient = new TcpClientAgent();
+await using var reconnectingClient = new TcpClientAgent(
+    connectTimeout: TimeSpan.FromMilliseconds(800));
 Task reconnectTask = ConnectWithRetryAsync(
     reconnectingClient,
     IPAddress.Loopback.ToString(),
@@ -34,7 +35,7 @@ Task reconnectTask = ConnectWithRetryAsync(
 await Task.Delay(300);
 await using SmokeServer restartedServer = await SmokeServer.StartAsync(port);
 
-await reconnectTask.WaitAsync(TimeSpan.FromSeconds(5));
+await reconnectTask.WaitAsync(TimeSpan.FromSeconds(10));
 await RequireRoundTripAsync(reconnectingClient, "after-restart");
 
 using X509Certificate2 certificate = CreateServerCertificate();
@@ -121,7 +122,7 @@ static async Task ConnectWithRetryAsync(
             return;
         }
         catch (Exception exception) when (
-            exception is SocketException or IOException)
+            exception is SocketException or IOException or TimeoutException)
         {
             lastError = exception;
             if (attempt < attempts)

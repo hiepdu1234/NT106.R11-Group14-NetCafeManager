@@ -23,7 +23,13 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
     public DbSet<MachineStatusHistory> MachineStatusHistories => Set<MachineStatusHistory>();
     public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
     public DbSet<RegistrationOtp> RegistrationOtps => Set<RegistrationOtp>();
+    public DbSet<RegistrationChallengeEntity> RegistrationChallenges => Set<RegistrationChallengeEntity>();
+    public DbSet<MachineEnrollmentToken> MachineEnrollmentTokens => Set<MachineEnrollmentToken>();
     public DbSet<SyncOutbox> SyncOutbox => Set<SyncOutbox>();
+    public DbSet<AccountTwoFactor> AccountTwoFactors => Set<AccountTwoFactor>();
+    public DbSet<AccountRecoveryCode> AccountRecoveryCodes => Set<AccountRecoveryCode>();
+    public DbSet<ClientRollout> ClientRollouts => Set<ClientRollout>();
+    public DbSet<ClientRolloutMachine> ClientRolloutMachines => Set<ClientRolloutMachine>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -43,8 +49,129 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
         ConfigureAdministrativeAudits(modelBuilder);
         ConfigureMachineStatusHistories(modelBuilder);
         ConfigureSystemSettings(modelBuilder);
-        ConfigureRegistrationOtps(modelBuilder);
+        modelBuilder.Ignore<RegistrationOtp>(); // Legacy entity retained only for source compatibility; the shared table is mapped by RegistrationChallengeEntity.
+        ConfigureRegistrationChallenges(modelBuilder);
+        ConfigureMachineEnrollmentTokens(modelBuilder);
         ConfigureSyncOutbox(modelBuilder);
+        ConfigureTwoFactorLogin(modelBuilder);
+        ConfigureClientUpdates(modelBuilder);
+    }
+
+    private static void ConfigureClientUpdates(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ClientRollout>(entity =>
+        {
+            entity.ToTable("DOT_CAP_NHAT");
+            entity.HasKey(row => row.Id);
+            entity.Property(row => row.Id)
+                .HasColumnName("MaDot")
+                .UseIdentityColumn();
+            entity.Property(row => row.Version)
+                .HasColumnName("PhienBan")
+                .HasMaxLength(20)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(row => row.PackageSha256)
+                .HasColumnName("MaBamGoi")
+                .HasMaxLength(64)
+                .IsFixedLength()
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(row => row.NotBeforeUtc)
+                .HasColumnName("CaiTuThoiDiem")
+                .HasColumnType("datetime2");
+            entity.Property(row => row.AdministratorAccountId)
+                .HasColumnName("MaAdmin");
+            entity.Property(row => row.CreatedAtUtc)
+                .HasColumnName("ThoiDiemTao")
+                .HasColumnType("datetime2");
+            entity.HasOne(row => row.AdministratorAccount)
+                .WithMany()
+                .HasForeignKey(row => row.AdministratorAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<ClientRolloutMachine>(entity =>
+        {
+            entity.ToTable("CAP_NHAT_MAY");
+            entity.HasKey(row => new { row.ComputerId, row.RolloutId });
+            entity.Property(row => row.ComputerId)
+                .HasColumnName("MaMay");
+            entity.Property(row => row.RolloutId)
+                .HasColumnName("MaDot");
+            entity.Property(row => row.State)
+                .HasColumnName("TrangThai")
+                .HasMaxLength(20)
+                .IsRequired();
+            entity.Property(row => row.Percent)
+                .HasColumnName("TienDo");
+            entity.Property(row => row.ErrorCode)
+                .HasColumnName("MaLoi")
+                .HasMaxLength(64)
+                .IsUnicode(false);
+            entity.Property(row => row.ChangedAtUtc)
+                .HasColumnName("ThoiDiemCapNhat")
+                .HasColumnType("datetime2");
+            entity.HasOne(row => row.Computer)
+                .WithMany(computer => computer.Rollouts)
+                .HasForeignKey(row => row.ComputerId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(row => row.Rollout)
+                .WithMany(rollout => rollout.Machines)
+                .HasForeignKey(row => row.RolloutId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+    }
+
+    private static void ConfigureTwoFactorLogin(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AccountTwoFactor>(entity =>
+        {
+            entity.ToTable("XAC_THUC_HAI_LOP");
+            entity.HasKey(row => row.AccountId);
+            entity.Property(row => row.AccountId)
+                .HasColumnName("MaTK")
+                .ValueGeneratedNever();
+            entity.Property(row => row.ProtectedSecretBase64)
+                .HasColumnName("KhoaBiMatMaHoa")
+                .HasMaxLength(256)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(row => row.LastUsedStep)
+                .HasColumnName("BuocDaDung");
+            entity.Property(row => row.EnabledAtUtc)
+                .HasColumnName("ThoiDiemBat")
+                .HasColumnType("datetime2");
+
+            entity.HasOne<Account>()
+                .WithOne()
+                .HasForeignKey<AccountTwoFactor>(row => row.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(row => row.RecoveryCodes)
+                .WithOne()
+                .HasForeignKey(code => code.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AccountRecoveryCode>(entity =>
+        {
+            entity.ToTable("MA_KHOI_PHUC_HAI_LOP");
+            entity.HasKey(code => code.Id);
+            entity.Property(code => code.Id)
+                .HasColumnName("MaKhoiPhuc")
+                .UseIdentityColumn();
+            entity.Property(code => code.AccountId)
+                .HasColumnName("MaTK");
+            entity.Property(code => code.CodeHashBase64)
+                .HasColumnName("MaBam")
+                .HasMaxLength(44)
+                .IsUnicode(false)
+                .IsRequired();
+            entity.Property(code => code.UsedAtUtc)
+                .HasColumnName("ThoiDiemDung")
+                .HasColumnType("datetime2");
+            entity.HasIndex(code => new { code.AccountId, code.CodeHashBase64 }).IsUnique();
+        });
     }
 
     private static void ConfigureAccounts(ModelBuilder modelBuilder)
@@ -123,9 +250,18 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
         modelBuilder.Entity<Computer>(entity =>
         {
             entity.ToTable("MAY_TINH", table =>
+            {
                 table.HasCheckConstraint(
                     "CK_MAY_TINH_TrangThai",
-                    "[TrangThai] IN (N'Trong', N'DangSuDung', N'Khoa', N'BaoTri', N'SuCo', N'MatKetNoi')"));
+                    "[TrangThai] IN (N'Trong', N'DangSuDung', N'Khoa', N'BaoTri', N'SuCo', N'MatKetNoi')");
+                table.HasCheckConstraint(
+                    "CK_MAY_TINH_ConnectionStatus",
+                    "[ConnectionStatus] IN (N'ChuaXacDinh', N'BinhThuong', N'ChoHeartbeat', N'MatKetNoi')");
+                table.HasCheckConstraint("CK_MAY_TINH_KeyVersion", "[KeyVersion] >= 1");
+                table.HasCheckConstraint(
+                    "CK_MAY_TINH_LoaiMay",
+                    "[LoaiMay] IN (N'Client', N'Administration')");
+            });
 
             entity.HasKey(computer => computer.Id);
             entity.Property(computer => computer.Id)
@@ -172,9 +308,26 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
             entity.Property(computer => computer.CloudSyncedAtUtc)
                 .HasColumnName("CloudSyncedAtUtc")
                 .HasColumnType("datetime2");
+            entity.Property(computer => computer.ProtectedKeyBase64)
+                .HasColumnName("ProtectedKeyBase64")
+                .HasMaxLength(256)
+                .IsUnicode(false);
+            entity.Property(computer => computer.KeyVersion)
+                .HasColumnName("KeyVersion")
+                .HasDefaultValue(1);
+            entity.Property(computer => computer.KeyRevokedAtUtc)
+                .HasColumnName("KeyRevokedAtUtc")
+                .HasColumnType("datetime2");
             entity.Property(computer => computer.MaintenanceReason)
                 .HasColumnName("LyDoBaoTri")
                 .HasMaxLength(500);
+            entity.Property(computer => computer.DeviceType)
+                .HasColumnName("LoaiMay")
+                .HasMaxLength(20);
+            entity.Property(computer => computer.ProgramVersion)
+                .HasColumnName("PhienBanPhanMem")
+                .HasMaxLength(32)
+                .IsUnicode(false);
         });
     }
 
@@ -719,6 +872,9 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
             entity.Property(audit => audit.CreatedAtUtc)
                 .HasColumnName("ThoiDiem")
                 .HasColumnType("datetime2");
+            entity.Property(audit => audit.SourceMachine)
+                .HasColumnName("MayNguon")
+                .HasMaxLength(100);
 
             entity.HasIndex(audit => audit.CreatedAtUtc);
             entity.HasOne(audit => audit.AdministratorAccount)
@@ -788,7 +944,7 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
     {
         modelBuilder.Entity<RegistrationOtp>(entity =>
         {
-            entity.ToTable("REGISTRATION_OTP");
+            entity.ToTable("LEGACY_REGISTRATION_OTP");
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
             entity.Property(item => item.Identifier).HasColumnName("Identifier").HasMaxLength(255).IsRequired();
@@ -800,6 +956,65 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
             entity.Property(item => item.IsUsed).HasColumnName("IsUsed");
             entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2");
             entity.HasIndex(item => new { item.Identifier, item.CreatedAtUtc });
+        });
+    }
+
+
+    private static void ConfigureRegistrationChallenges(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RegistrationChallengeEntity>(entity =>
+        {
+            entity.ToTable("REGISTRATION_OTP", table =>
+            {
+                table.HasCheckConstraint("CK_REGISTRATION_OTP_FailedAttempts_V2", "[FailedAttempts] >= 0");
+            });
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
+            entity.Property(item => item.Identifier).HasColumnName("Identifier").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.OtpHash).HasColumnName("OtpHash").HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.FullName).HasColumnName("FullName").HasMaxLength(100).IsRequired();
+            entity.Property(item => item.Username).HasColumnName("Username").HasMaxLength(50).IsRequired();
+            entity.Property(item => item.Email).HasColumnName("Email").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.OtpHashBase64).HasColumnName("OtpHashBase64").HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.ExpiresAtUtc).HasColumnName("ExpiresAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.ResendAvailableAtUtc).HasColumnName("ResendAvailableAtUtc").HasColumnType("datetime2(7)");
+            entity.Property(item => item.FailedAttempts).HasColumnName("FailedAttempts");
+            entity.Property(item => item.IsDelivered).HasColumnName("IsDelivered");
+            entity.Property(item => item.IsUsed).HasColumnName("IsUsed");
+            entity.Property(item => item.VerificationTokenHashBase64).HasColumnName("VerificationTokenHashBase64").HasMaxLength(128).IsUnicode(false);
+            entity.HasIndex(item => new { item.Username, item.CreatedAtUtc });
+            entity.HasIndex(item => new { item.Email, item.CreatedAtUtc });
+            entity.HasIndex(item => item.ExpiresAtUtc);
+        });
+    }
+
+    private static void ConfigureMachineEnrollmentTokens(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<MachineEnrollmentToken>(entity =>
+        {
+            entity.ToTable("MACHINE_ENROLLMENT_TOKENS");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
+            entity.Property(item => item.ComputerName).HasColumnName("ComputerName").HasMaxLength(50).IsRequired();
+            entity.Property(item => item.TokenHashBase64).HasColumnName("TokenHashBase64").HasMaxLength(64).IsUnicode(false).IsRequired();
+            entity.Property(item => item.CreatedByAccountId).HasColumnName("CreatedByAccountId");
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.ExpiresAtUtc).HasColumnName("ExpiresAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.ConsumedAtUtc).HasColumnName("ConsumedAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.RevokedAtUtc).HasColumnName("RevokedAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.ComputerId).HasColumnName("ComputerId");
+            entity.Property(item => item.DeviceType).HasColumnName("DeviceType").HasMaxLength(20);
+            entity.HasIndex(item => new { item.ComputerName, item.CreatedAtUtc });
+
+            entity.HasOne(item => item.CreatedByAccount)
+                .WithMany()
+                .HasForeignKey(item => item.CreatedByAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(item => item.Computer)
+                .WithMany(computer => computer.EnrollmentTokens)
+                .HasForeignKey(item => item.ComputerId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 

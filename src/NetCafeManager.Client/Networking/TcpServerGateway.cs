@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -14,6 +15,7 @@ internal sealed class TcpServerGateway : IServerGateway
     private int _connectStarted;
     private string? _machineName;
 
+    private bool _registrationTransportReady;
     public ConnectionState State => (ConnectionState)Volatile.Read(ref _state);
     public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
     // Reserved for protocol support in phase 7. The current transport reads replies only.
@@ -76,7 +78,11 @@ internal sealed class TcpServerGateway : IServerGateway
         {
             await _agent.ConnectAsync(host, port, cancellationToken, useTls, expectedCertificateSha256)
                 .ConfigureAwait(false);
+            await AgreeOnProtocolAsync(cancellationToken).ConfigureAwait(false);
             ObjectDisposedException.ThrowIf(_agent.IsDisposed, this);
+            _registrationTransportReady = useTls ||
+                (System.Net.IPAddress.TryParse(host, out var ip) &&
+                 System.Net.IPAddress.IsLoopback(ip));
             SetState(ConnectionState.Connected);
         }
         catch
@@ -84,6 +90,32 @@ internal sealed class TcpServerGateway : IServerGateway
             SetState(ConnectionState.Disconnected);
             throw;
         }
+    }
+
+    private async Task AgreeOnProtocolAsync(CancellationToken cancellationToken)
+    {
+        var hello = new ProtocolHelloRequest(
+            ProtocolVersions.Minimum,
+            ProtocolVersions.Current,
+            ProtocolVersions.OfProgram(typeof(TcpServerGateway).Assembly),
+            ProtocolCapabilities.All);
+        NetworkMessage reply = await _agent.SendRequestAsync(
+            new NetworkMessage(Guid.NewGuid().ToString("N"), NetworkMessageTypes.ProtocolHello,
+                null, null, JsonSerializer.SerializeToElement(hello, JsonOptions)),
+            cancellationToken).ConfigureAwait(false);
+        if (reply.Type == NetworkMessageTypes.Error)
+        {
+            // Server cũ chưa biết lời chào: dùng giao thức không ghi phiên bản như trước.
+            if (ResponseMetadata.ReadString(reply.Data, "code") == "E001") return;
+            throw new InvalidOperationException(ReadError(reply));
+        }
+
+        ProtocolHelloResponse agreed = reply.Data.Deserialize<ProtocolHelloResponse>(JsonOptions)
+            ?? throw new InvalidDataException("Server trả dữ liệu không hợp lệ.");
+        if (!agreed.IsSuccess ||
+            ProtocolVersions.Agree(agreed.Version, agreed.Version) != agreed.Version)
+            throw new ProtocolVersionRejectedException(agreed.Message);
+        _agent.ProtocolVersion = agreed.Version;
     }
 
     public async Task<NetworkMessage> SendRequestAsync(NetworkMessage request,
@@ -105,6 +137,20 @@ internal sealed class TcpServerGateway : IServerGateway
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(messageType);
+        bool registration = messageType is RegistrationMessageTypes.RequestOtp
+         or RegistrationMessageTypes.VerifyOtp
+         or RegistrationMessageTypes.Complete;
+        bool typedRegistration = registration &&
+            typeof(TResponse) == typeof(RegistrationResponse);
+
+        if (registration && !_registrationTransportReady)
+        {
+            const string message = "Đăng ký qua mạng cần TLS. Hãy kiểm tra cấu hình kết nối.";
+            if (typedRegistration)
+                return (TResponse)(object)new RegistrationResponse(
+                    false, "REGISTRATION_TLS_REQUIRED", message);
+            throw new InvalidOperationException(message);
+        }
         string machineName = _machineName ?? throw new InvalidOperationException(
             "Hãy kết nối bằng ServerConnectionOptions trước khi gửi yêu cầu kiểu mới.");
         var envelope = new NetworkMessage(Guid.NewGuid().ToString("N"), messageType,
@@ -113,12 +159,31 @@ internal sealed class TcpServerGateway : IServerGateway
         ResponseMetadata.ValidateResponse(response);
         if (response.Type == NetworkMessageTypes.Error)
         {
-            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete)
+            // Server đang bận hoặc đang giới hạn tần suất không có nghĩa là khóa máy sai:
+            // máy phải được tự kết nối lại sau.
+            if (messageType is NetworkMessageTypes.MachineHandshakeBegin or NetworkMessageTypes.MachineHandshakeComplete &&
+                (ResponseMetadata.ReadString(response.Data, "code") ?? response.ErrorCode)
+                    is not ("RATE_LIMITED" or "SERVER_BUSY"))
                 throw new MachineHandshakeRejectedException();
+
+            string? code = ResponseMetadata.ReadString(response.Data, "code") ?? response.ErrorCode;
+            if (code is TwoFactorErrorCodes.StepUpCode or TwoFactorErrorCodes.StepUpPassword)
+                throw new StepUpRequiredException(
+                    response.Message ?? "Thao tác này cần xác thực lại.",
+                    needsCode: code == TwoFactorErrorCodes.StepUpCode);
+
+            if (typedRegistration)
+            {
+                return (TResponse)(object)new RegistrationResponse(
+                    false, code, "Server từ chối yêu cầu đăng ký.");
+            }
+
             throw new InvalidOperationException(ReadError(response));
         }
         if (response.Type != NetworkMessageTypes.CommandResult)
             throw new InvalidDataException("Server trả về loại thông điệp không hợp lệ.");
+        if (typedRegistration && ResponseMetadata.ReadStatus(response.Data) is null)
+            throw new InvalidDataException("Phản hồi đăng ký thiếu trạng thái.");
         if (response.IsSuccess == false && ResponseMetadata.ReadStatus(response.Data) is null)
             throw new InvalidOperationException(ReadError(response));
         // Preserve typed business failures and the legacy payload for the Admin UI.

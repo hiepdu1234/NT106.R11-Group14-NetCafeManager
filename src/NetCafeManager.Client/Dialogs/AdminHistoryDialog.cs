@@ -58,6 +58,7 @@ internal sealed class AdminHistoryDialog : Form
         DataGridView grid = new()
         {
             Dock = DockStyle.Fill,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
             ReadOnly = true,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,

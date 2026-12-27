@@ -90,6 +90,12 @@ public sealed class SessionTcpHandler
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (context.DescribeRevocation() is { } revoked)
+        {
+            context.RevocationNotice = null;
+            return revoked;
+        }
+
         if (context.User is null || context.ActiveUsageSession is null)
         {
             return null;

@@ -22,7 +22,11 @@ internal sealed record DesktopSettings(
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    private static string SettingsDirectory => Path.Combine(
+    internal static string SettingsDirectory =>
+        Environment.GetEnvironmentVariable("NETCAFE_CLIENT_CONFIG_DIR") is { } customDirectory &&
+        !string.IsNullOrWhiteSpace(customDirectory)
+            ? Path.GetFullPath(customDirectory.Trim())
+            : Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "NetCafeManager");
 

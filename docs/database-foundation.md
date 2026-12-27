@@ -55,7 +55,7 @@ Initializer chỉ tạo schema và không gọi `database/seed/001_seed_core.sql
 
 ## Kiểm thử
 
-Trên máy phát triển, cần có .NET 8 SDK và SQL Server Express/SQL Server. Dùng một database kiểm thử có tên chứa `test`, tuyệt đối không trỏ smoke test vào database đang vận hành:
+Trên máy phát triển, cần có .NET 10 SDK và SQL Server Express/SQL Server. Dùng một database kiểm thử có tên chứa `test`, tuyệt đối không trỏ smoke test vào database đang vận hành:
 
 ```powershell
 $env:NETCAFE_TEST_DB_CONNECTION = "Server=localhost;Database=NetCafeManager_test;Trusted_Connection=True;TrustServerCertificate=True"

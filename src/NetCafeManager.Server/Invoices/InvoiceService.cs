@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Invoices;
 
@@ -23,10 +24,18 @@ public sealed class InvoiceService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<InvoiceResult<InvoiceSummary>> CreateAsync(
+    public Task<InvoiceResult<InvoiceSummary>> CreateAsync(
         AuthenticatedUser actor,
         CreateInvoiceRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => CreateCoreAsync(actor, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<InvoiceResult<InvoiceSummary>> CreateCoreAsync(
+        AuthenticatedUser actor,
+        CreateInvoiceRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!AdministratorGuard.IsAdministrator(actor))
@@ -52,9 +61,11 @@ public sealed class InvoiceService
 
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
 
+        // One invoice per session: a second request waits here, then finds the first invoice.
+        await SqlConcurrency.LockUsageSessionAsync(db, request.UsageSessionId, cancellationToken);
         Invoice? existing = await db.Invoices
             .AsNoTracking()
             .SingleOrDefaultAsync(

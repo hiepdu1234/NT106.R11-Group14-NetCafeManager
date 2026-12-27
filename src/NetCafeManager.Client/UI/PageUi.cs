@@ -150,13 +150,20 @@ internal static class PageUi
             Font = new Font("Segoe UI", 10, FontStyle.Bold),
             Margin = new Padding(0, 7, 0, 8),
             FlatStyle = FlatStyle.Flat,
-            BackColor = isPrimary
-                ? Theme.Primary : Theme.Background,
-            ForeColor = isPrimary
-                ? Theme.Surface : Theme.Navy,
             UseVisualStyleBackColor = false,
             Cursor = Cursors.Hand
         };
+
+        SetPrimary(button, isPrimary);
+        return button;
+    }
+
+    internal static void SetPrimary(Button button, bool isPrimary)
+    {
+        button.BackColor = isPrimary
+            ? Theme.Primary : Theme.Background;
+        button.ForeColor = isPrimary
+            ? Theme.Surface : Theme.Navy;
 
         button.FlatAppearance.BorderSize =
             isPrimary ? 0 : 1;
@@ -168,7 +175,5 @@ internal static class PageUi
             isPrimary
                 ? ColorTranslator.FromHtml("#1D4ED8")
                 : ColorTranslator.FromHtml("#E0F2FE");
-
-        return button;
     }
 }

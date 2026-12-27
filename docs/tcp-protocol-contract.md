@@ -12,6 +12,9 @@ Khi có cả kết quả trong envelope và DTO, hai kết quả phải nhất q
 thành công có mã lỗi null (có thể bỏ trường null trên wire); thất bại có mã lỗi và thông báo an toàn.
 Không tự suy luận thành công từ việc TCP gửi/nhận thành công. `data` giữ DTO hiện hành, có thể null nếu contract lỗi cho phép.
 
+Từ bản 1.1.0 có thêm `protocolVersion`: thông điệp đầu tiên của kết nối là `PROTOCOL_HELLO`, sau đó mọi request phải mang
+phiên bản đã thống nhất. Request không có trường này được hiểu là phiên bản 1. Xem `p1-xac-thuc-hai-lop-va-phien-ban.md`.
+
 ## Framing và timeout
 
 Length-prefix 4 byte big-endian, JSON UTF-8, tối đa 65.536 byte payload.

@@ -36,12 +36,16 @@ internal sealed partial class ClientController
     private ConnectionState _connectionState = ConnectionState.Disconnected;
     private UsageSessionSummary? _activeSession;
     private bool _machineVerified;
+    // Loại máy Server trả về khi xác thực; khác null thì người dùng không tự đổi được.
+    private string? _deviceTypeFromServer;
+    private bool _applyingDeviceType;
     private bool _authenticated;
-    private bool _balanceWarningShown;
+    private const int MaxCachedRemoteCommandResults = 256;
     private bool _remoteLocked;
     private readonly HashSet<Guid> _remoteCommandsInProgress = [];
     private readonly Dictionary<Guid, RemoteCommandResultRequest>
     _remoteCommandResults = [];
+    private readonly Queue<Guid> _remoteCommandResultOrder = [];
 
     private bool _busy;
     private RecoveryStage _recoveryStage;
@@ -92,6 +96,12 @@ internal sealed partial class ClientController
         };
         _forgotPage.RecoveryRoleInput.Items.AddRange([UserRole.Client, UserRole.Administrator]);
         _forgotPage.RecoveryRoleInput.SelectedItem = UserRole.Client;
+        _forgotPage.RecoveryRoleInput.Format += (_, e) =>
+        {
+            e.Value = e.ListItem is UserRole.Administrator
+                ? "Quản trị viên"
+                : "Khách hàng";
+        };
         _forgotPage.RecoveryRoleInput.SelectedIndexChanged += (_, _) => InvalidateRecovery();
         _machinePage.MachineNameInput.TextChanged += async (_, _) =>
         {
@@ -124,6 +134,7 @@ internal sealed partial class ClientController
         _machinePage.DeviceModeInput.SelectedIndexChanged += async (_, _) =>
         {
             UpdateDeviceBadge();
+            if (_applyingDeviceType) return;
             await InvalidateConnectionSettingsAsync();
         };
 
@@ -138,7 +149,8 @@ internal sealed partial class ClientController
         // phai xac minh OTP lai; khong giu trang thai cu.
         _forgotPage.IdentifierInput.TextChanged += (_, _) => InvalidateRecovery();
         RegistrationOtpPage.ClockTick += (_, _) => RefreshRegistrationOtpUi();
-
+        InitializeHeartbeatDisplay();
+        InitializeUpdates();
     }
 
     internal void ResetRecoveryStage() => _recoveryStage = RecoveryStage.None;
@@ -151,6 +163,13 @@ internal sealed partial class ClientController
     {
             if (_allowClose)
             {
+                return;
+            }
+
+            if (IsSwitchingProgram && e.CloseReason == CloseReason.UserClosing)
+            {
+                // Tắt giữa chừng thì không còn ai đưa máy về bản cũ nếu bản mới hỏng.
+                e.Cancel = true;
                 return;
             }
 
@@ -216,8 +235,11 @@ internal sealed partial class ClientController
         _machinePage.UseTlsInput.Enabled = canEditSettings;
         _machinePage.ServerCertificateInput.Enabled = canEditSettings && _machinePage.UseTlsInput.Checked;
         _machinePage.MachineNameInput.Enabled = canEditSettings;
+        _machinePage.EnrollmentCodeInput.Enabled = canEditSettings;
+        _machinePage.PairButton.Enabled = canEditSettings;
+        _machinePage.ManualKeyInput.Enabled = canEditSettings;
         _machinePage.MachineKeyInput.Enabled = canEditSettings;
-        _machinePage.DeviceModeInput.Enabled = canEditSettings;
+        _machinePage.DeviceModeInput.Enabled = canEditSettings && _deviceTypeFromServer is null;
         _machinePage.BackButton.Enabled = !_busy && CanOpenLogin && !_authenticated;
         _machinePage.ForgotPasswordButton.Enabled = !_busy && !reconnecting && !_authenticated;
 
@@ -233,6 +255,7 @@ internal sealed partial class ClientController
             _clientPage.LogoutButton.Enabled = !_busy && connected && _authenticated;
         if (_adminPage.LogoutButton is not null)
             _adminPage.LogoutButton.Enabled = !_busy && connected && _authenticated;
+        _adminPage.TwoFactorButton.Enabled = !_busy && connected && _authenticated;
         if (_loginPage.MachineSetupButton is not null)
             _loginPage.MachineSetupButton.Enabled = !_busy && !_authenticated &&
                                    _connectionState is not ConnectionState.Reconnecting and

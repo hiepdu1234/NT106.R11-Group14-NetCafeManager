@@ -1,12 +1,19 @@
 using NetCafeManager.Infrastructure.Security;
 using NetCafeManager.Server.Authentication.Registration;
+using NetCafeManager.Server.Authentication.TwoFactor;
 
 namespace NetCafeManager.Server.Authentication;
 
 public sealed record AuthenticationServices(
     AuthenticationService Authentication,
     PasswordResetService PasswordReset,
-    RegistrationService? Registration = null);
+    RegistrationService? Registration = null)
+{
+    /// <summary>The login tokens shared by the services above.</summary>
+    public required SessionManager Sessions { get; init; }
+
+    public required TwoFactorService TwoFactor { get; init; }
+}
 
 public static class AuthenticationSetup
 {
@@ -43,11 +50,23 @@ public static class AuthenticationSetup
 
         var sessions = new SessionManager();
         var passwordHasher = new Pbkdf2PasswordHasher(passwordHashIterations);
+        var twoFactor = new TwoFactorService(
+            connectionString,
+            new TwoFactorProtector(otpHashSecret),
+            timeProvider);
         var authentication = new AuthenticationService(
             new SqlServerUserAccountRepository(connectionString),
             passwordHasher,
             sessions,
-            timeProvider);
+            timeProvider,
+            // Over all addresses. One address is stopped after five by LoginThrottle, so a
+            // single guesser cannot lock an account for everybody.
+            new LoginAttemptLimiter(
+                timeProvider,
+                maximumFailures: 20,
+                failureWindow: LoginThrottle.Window,
+                lockoutDuration: LoginThrottle.Window),
+            twoFactor: twoFactor);
         var passwordReset = new PasswordResetService(
             connectionString,
             codeSender,
@@ -59,6 +78,10 @@ public static class AuthenticationSetup
         RegistrationService? registration = registrationRepository is null ? null :
             new RegistrationService(registrationRepository, registrationCodeSender!, passwordHasher,
                 otpHashSecret, timeProvider);
-        return new AuthenticationServices(authentication, passwordReset, registration);
+        return new AuthenticationServices(authentication, passwordReset, registration)
+        {
+            Sessions = sessions,
+            TwoFactor = twoFactor
+        };
     }
 }

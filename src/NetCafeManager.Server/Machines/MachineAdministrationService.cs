@@ -3,8 +3,12 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Billing;
+using NetCafeManager.Server.Persistence;
+using NetCafeManager.Server.Sync;
 using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Authentication;
+using NetCafeManager.Shared.Billing;
 using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Server.Machines;
@@ -68,11 +72,76 @@ public sealed class MachineAdministrationService
         CancellationToken cancellationToken = default)
     {
         EnsureAdministrator(actor);
+        DateTime nowUtc = _clock.GetUtcNow().UtcDateTime;
         await using var db = new NetCafeDbContext(_options);
-        return await db.Computers
+
+        var machines = await db.Computers
             .AsNoTracking()
             .OrderBy(machine => machine.Name)
-            .Select(machine => new MachineAdminSummary(
+            .Select(machine => new
+            {
+                machine.Id,
+                machine.Name,
+                machine.IpAddress,
+                machine.MacAddress,
+                machine.Status,
+                machine.LastHeartbeatAtUtc,
+                machine.MaintenanceReason,
+                machine.ConnectionStatus,
+                machine.StatusVersion,
+                machine.UpdatedAtUtc,
+                machine.CloudSyncedAtUtc,
+                machine.DeviceType,
+                HasProvisionedKey = machine.ProtectedKeyBase64 != null,
+                IsKeyRevoked = machine.KeyRevokedAtUtc != null,
+                ActiveSession = machine.UsageSessions.Where(session =>
+                    session.EndedAtUtc == null &&
+                    session.Status != UsageSessionStatuses.Ended)
+                    .OrderByDescending(session => session.StartedAtUtc)
+                    .Select(session => new
+                    {
+                        Username = session.Account.Username,
+                        AccountBalance = session.Account.Balance,
+                        session.StartedAtUtc,
+                        session.HourlyRateApplied
+                    })
+                    .FirstOrDefault()
+            })
+            .ToListAsync(cancellationToken);
+
+        var summaries = new List<MachineAdminSummary>(machines.Count);
+        foreach (var machine in machines)
+        {
+            string? activeUsername = null;
+            DateTimeOffset? sessionStartedAt = null;
+            decimal? remainingBalance = null;
+            TimeSpan? estimatedRemaining = null;
+            string warningLevel = BalanceWarningLevels.None;
+
+            if (machine.ActiveSession is { } active)
+            {
+                activeUsername = active.Username;
+                sessionStartedAt = new DateTimeOffset(active.StartedAtUtc, TimeSpan.Zero);
+                decimal billedMinutes = Math.Max(
+                    1m,
+                    (decimal)Math.Ceiling(Math.Max(0d, (nowUtc - active.StartedAtUtc).TotalMinutes)));
+                decimal projectedCost = decimal.Round(
+                    active.HourlyRateApplied * billedMinutes / 60m,
+                    2,
+                    MidpointRounding.AwayFromZero);
+                decimal projectedRemaining = Math.Max(0m, active.AccountBalance - projectedCost);
+                remainingBalance = projectedRemaining;
+                if (active.HourlyRateApplied > 0m)
+                {
+                    BalanceWarningState warning = BalanceWarningEvaluator.Evaluate(
+                        projectedRemaining,
+                        active.HourlyRateApplied);
+                    estimatedRemaining = warning.EstimatedRemaining;
+                    warningLevel = warning.WarningLevel;
+                }
+            }
+
+            summaries.Add(new MachineAdminSummary(
                 machine.Id,
                 machine.Name,
                 machine.IpAddress,
@@ -82,16 +151,40 @@ public sealed class MachineAdministrationService
                     ? null
                     : new DateTimeOffset(machine.LastHeartbeatAtUtc.Value, TimeSpan.Zero),
                 machine.MaintenanceReason,
-                machine.UsageSessions.Any(session =>
-                    session.EndedAtUtc == null &&
-                    session.Status != UsageSessionStatuses.Ended)))
-            .ToListAsync(cancellationToken);
+                machine.ActiveSession is not null,
+                machine.ConnectionStatus,
+                machine.StatusVersion,
+                machine.UpdatedAtUtc == null
+                    ? null
+                    : new DateTimeOffset(machine.UpdatedAtUtc.Value, TimeSpan.Zero),
+                machine.CloudSyncedAtUtc == null
+                    ? null
+                    : new DateTimeOffset(machine.CloudSyncedAtUtc.Value, TimeSpan.Zero),
+                machine.HasProvisionedKey,
+                machine.IsKeyRevoked,
+                activeUsername,
+                sessionStartedAt,
+                remainingBalance,
+                estimatedRemaining,
+                warningLevel,
+                machine.DeviceType));
+        }
+
+        return summaries;
     }
 
-    public async Task<AdminResult<MachineAdminSummary>> SetStatusAsync(
+    public Task<AdminResult<MachineAdminSummary>> SetStatusAsync(
         AuthenticatedUser actor,
         SetMachineStatusRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => SetStatusCoreAsync(actor, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<AdminResult<MachineAdminSummary>> SetStatusCoreAsync(
+        AuthenticatedUser actor,
+        SetMachineStatusRequest request,
+        CancellationToken cancellationToken)
     {
         if (!AdministratorGuard.IsAdministrator(actor))
         {
@@ -113,12 +206,13 @@ public sealed class MachineAdministrationService
 
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
         await AcquireComputerLockAsync(
             db,
             request.ComputerId,
             cancellationToken);
+        await SqlConcurrency.LockComputerAsync(db, request.ComputerId, cancellationToken);
 
         var machine = await db.Computers
             .Include(row => row.UsageSessions)
@@ -149,20 +243,11 @@ public sealed class MachineAdministrationService
         {
             await transaction.CommitAsync(cancellationToken);
             return AdminResult<MachineAdminSummary>.Success(
-                new MachineAdminSummary(
-                    machine.Id,
-                    machine.Name,
-                    machine.IpAddress,
-                    machine.MacAddress,
-                    machine.Status,
-                    machine.LastHeartbeatAtUtc == null
-                        ? null
-                        : new DateTimeOffset(machine.LastHeartbeatAtUtc.Value, TimeSpan.Zero),
-                    machine.MaintenanceReason,
-                    false),
+                ToSummary(machine),
                 "Machine status was unchanged.");
         }
 
+        DateTime utcNow = _clock.GetUtcNow().UtcDateTime;
         machine.Status = status;
         machine.MaintenanceReason = newReason;
         db.MachineStatusHistories.Add(new MachineStatusHistory
@@ -172,13 +257,23 @@ public sealed class MachineAdministrationService
             PreviousStatus = previousStatus,
             NewStatus = status,
             Reason = newReason,
-            ChangedAtUtc = _clock.GetUtcNow().UtcDateTime
+            ChangedAtUtc = utcNow
         });
+        MachineSyncOutboxRecorder.StageChange(
+            db,
+            machine,
+            utcNow,
+            eventType: "MachineStatusUpdated");
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return AdminResult<MachineAdminSummary>.Success(
-            new MachineAdminSummary(
+            ToSummary(machine),
+            "Machine status was updated.");
+    }
+
+    private static MachineAdminSummary ToSummary(Computer machine) =>
+        new(
                 machine.Id,
                 machine.Name,
                 machine.IpAddress,
@@ -188,9 +283,17 @@ public sealed class MachineAdministrationService
                     ? null
                     : new DateTimeOffset(machine.LastHeartbeatAtUtc.Value, TimeSpan.Zero),
                 machine.MaintenanceReason,
-                false),
-            "Machine status was updated.");
-    }
+                false,
+            machine.ConnectionStatus,
+            machine.StatusVersion,
+            machine.UpdatedAtUtc == null
+                ? null
+                : new DateTimeOffset(machine.UpdatedAtUtc.Value, TimeSpan.Zero),
+            machine.CloudSyncedAtUtc == null
+                ? null
+                : new DateTimeOffset(machine.CloudSyncedAtUtc.Value, TimeSpan.Zero),
+            machine.ProtectedKeyBase64 != null,
+            machine.KeyRevokedAtUtc != null);
 
     private static Task<int> AcquireComputerLockAsync(
         NetCafeDbContext db,
@@ -219,4 +322,3 @@ public sealed class MachineAdministrationService
         }
     }
 }
-

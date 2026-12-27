@@ -1,0 +1,4 @@
+# Text is stored with LF. The server compares checksums of the migration files,
+# so these keep LF on every machine.
+* text=auto
+*.sql text eol=lf

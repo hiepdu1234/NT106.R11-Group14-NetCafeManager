@@ -57,10 +57,14 @@ public sealed class MainForm : Form
     private readonly LoginControl _loginPage = new();
     private readonly RegistrationControl _registrationPage = new();
     private readonly RegistrationOtpControl _registrationOtpPage = new();
+
+    private readonly RegistrationPasswordControl _registrationPasswordPage = new();
     private readonly RecoveryOtpControl _otpPage = new();
     private readonly ResetPasswordControl _resetPage = new();
     private readonly ClientDashboardControl _clientPage = new();
     private readonly AdminPageControl _adminPage;
+    private readonly MaintenanceLockControl _maintenancePage = new();
+    private readonly MaintenanceLockControl _updatePage = new();
     private readonly ErrorProvider _errors = new();
     private Button? _reconnectButton;
     private string _currentPage = "";
@@ -72,10 +76,14 @@ public sealed class MainForm : Form
     internal LoginControl LoginPage => _loginPage;
     internal RegistrationControl RegistrationPage => _registrationPage;
     internal RegistrationOtpControl RegistrationOtpPage => _registrationOtpPage;
+
+    internal RegistrationPasswordControl RegistrationPasswordPage => _registrationPasswordPage;
     internal RecoveryOtpControl OtpPage => _otpPage;
     internal ResetPasswordControl ResetPage => _resetPage;
     internal ClientDashboardControl ClientPage => _clientPage;
     internal AdminPageControl AdminPage => _adminPage;
+    internal MaintenanceLockControl MaintenancePage => _maintenancePage;
+    internal MaintenanceLockControl UpdatePage => _updatePage;
     internal IReadOnlyList<Button> Buttons => _buttons;
     internal Button? ReconnectButton => _reconnectButton;
     internal ErrorProvider Errors => _errors;
@@ -83,6 +91,9 @@ public sealed class MainForm : Form
     public MainForm() : this(() => new TcpServerGateway())
     {
     }
+
+    /// <summary>Được gọi một lần khi Server đã trả lời heartbeat của máy này.</summary>
+    internal void NotifyWhenOnline(Action? signal) => _controller.SignalOnline = signal;
 
     internal MainForm(Func<IServerGateway> gatewayFactory, MockScenario? mock = null)
     {
@@ -215,8 +226,14 @@ public sealed class MainForm : Form
 
     private void BuildPages()
     {
+        _machinePage.PairRequested += async (_, _) =>
+            await _controller.ExecuteAsync(_controller.PairMachineAsync);
+
         _machinePage.HandshakeRequested += async (_, _) =>
             await _controller.ExecuteAsync(_controller.HandshakeAsync);
+
+        _machinePage.SetupWizardRequested += async (_, _) =>
+            await _controller.ExecuteAsync(_controller.OpenSetupWizardAsync);
 
         _machinePage.BackRequested += (_, _) =>
             ShowPage("login");
@@ -226,7 +243,9 @@ public sealed class MainForm : Form
 
         _buttons.AddRange(new[]
         {
+            _machinePage.PairButton,
             _machinePage.HandshakeButton,
+            _machinePage.SetupWizardButton,
             _machinePage.BackButton,
             _machinePage.ForgotPasswordButton
         });
@@ -253,15 +272,38 @@ public sealed class MainForm : Form
         RegisterPage("login", _loginPage);
 
         _loginPage.RegistrationRequested += (_, _) => _controller.BeginRegistration();
-        _registrationPage.ContinueRequested += (_, _) => _controller.ContinueRegistration();
+        _registrationPage.ContinueRequested += async (_, _) =>
+            await _controller.ExecuteAsync(
+                _controller.ContinueRegistrationAsync);
         _registrationPage.BackRequested += (_, _) => ShowPage("login");
-        _registrationOtpPage.VerifyRequested += (_, _) => _controller.VerifyRegistrationOtp();
-        _registrationOtpPage.ResendRequested += (_, _) => _controller.ResendRegistrationOtp();
+        _registrationOtpPage.VerifyRequested += async (_, _) =>
+       await _controller.ExecuteAsync(
+           _controller.VerifyRegistrationOtpAsync);
+        _registrationOtpPage.ResendRequested += async (_, _) =>
+            await _controller.ExecuteAsync(
+                _controller.ResendRegistrationOtpAsync);
         _registrationOtpPage.BackRequested += (_, _) => _controller.BackToRegistration();
         _buttons.AddRange(new[] { _registrationPage.ContinueButton, _registrationPage.BackButton,
             _registrationOtpPage.VerifyButton, _registrationOtpPage.ResendButton, _registrationOtpPage.BackButton });
         RegisterPage("registration", _registrationPage);
         RegisterPage("registration-otp", _registrationOtpPage);
+        RegisterPage("registration-password", _registrationPasswordPage);
+        _buttons.AddRange(new[]
+        {
+            _registrationPasswordPage.CompleteButton,
+            _registrationPasswordPage.BackButton,
+            _registrationPasswordPage.CancelRegistrationButton
+        });
+
+        _registrationPasswordPage.ClockTick += (_, _) =>
+            _controller.RefreshRegistrationPasswordUi();
+        _registrationPasswordPage.CompleteButton.Click += async (_, _) =>
+         await _controller.ExecuteAsync(
+             _controller.CompleteRegistrationAsync);
+        _registrationPasswordPage.BackButton.Click += (_, _) =>
+            _controller.BackToRegistration();
+        _registrationPasswordPage.CancelRegistrationButton.Click += (_, _) =>
+            ShowPage("login");
 
         _clientPage.PurchaseRequested += async (_, _) => await _controller.ExecuteAsync(_controller.PurchaseProductAsync);
         _clientPage.RefreshProductsRequested += async (_, _) => await _controller.ExecuteAsync(() => _controller.LoadProductsAsync());
@@ -270,21 +312,16 @@ public sealed class MainForm : Form
         RegisterPage("client-dashboard", _clientPage);
 
         _adminPage.LogoutRequested += async (_, _) => await _controller.ExecuteAsync(_controller.EndSessionAsync);
-        _buttons.Add(_adminPage.LogoutButton);
+        _adminPage.TwoFactorRequested += async (_, _) => await _controller.ExecuteAsync(_controller.OpenTwoFactorAsync);
+        _buttons.AddRange([_adminPage.LogoutButton, _adminPage.TwoFactorButton]);
         RegisterPage("admin-dashboard", _adminPage);
+        RegisterPage("maintenance", _maintenancePage);
+        RegisterPage("updating", _updatePage);
 
         // Forgot Password - Giai đoạn 2.5
 
         _forgotPage.RequestOtpRequested += async (_, _) =>
             await _controller.ExecuteAsync(_controller.RequestOtpAsync);
-
-        _forgotPage.PreviewOtpRequested += (_, _) =>
-        {
-            ShowPage("otp");
-
-            SetStatus(
-                "Chế độ xem trước: muốn xác minh OTP cần yêu cầu mã trước.");
-        };
 
         _forgotPage.BackRequested += (_, _) =>
             ShowPage("login");
@@ -292,7 +329,6 @@ public sealed class MainForm : Form
         _buttons.AddRange(new[]
         {
             _forgotPage.RequestOtpButton,
-            _forgotPage.PreviewOtpButton,
             _forgotPage.BackButton
         });
 
@@ -300,13 +336,8 @@ public sealed class MainForm : Form
 
         // Recovery OTP
         _otpPage.VerifyOtpRequested += async (_, _) => await _controller.ExecuteAsync(_controller.VerifyOtpAsync);
-        _otpPage.PreviewResetRequested += (_, _) =>
-        {
-            ShowPage("reset");
-            SetStatus("Chỉ xem giao diện. Phải xác minh OTP thành công mới được đặt lại mật khẩu.");
-        };
         _otpPage.BackRequested += (_, _) => ShowPage("forgot");
-        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.PreviewResetButton, _otpPage.BackButton });
+        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.BackButton });
         RegisterPage("otp", _otpPage);
 
         // Reset Password
@@ -334,22 +365,41 @@ public sealed class MainForm : Form
 
     internal void ShowPage(string key)
     {
+        // Khi máy bảo trì hoặc gặp sự cố, mọi trang khác đều bị thay bằng màn hình khóa.
+        if (_controller.IsMaintenanceLocked)
+            key = "maintenance";
+        else if (_controller.IsSwitchingProgram)
+            key = "updating";
+
         // Cấu hình đã lưu không đồng nghĩa với máy đã được Server xác thực.
         if (key == "login" && !_controller.CanOpenLogin)
             key = "machine";
-        if ((key is "registration" or "registration-otp") && !_controller.CanOpenRegistration)
+        static bool IsRegistrationPage(string name) =>
+            name is "registration" or "registration-otp" or "registration-password";
+
+        if (IsRegistrationPage(key) && !_controller.CanOpenRegistration)
             key = "machine";
-        if ((_currentPage is "registration" or "registration-otp") &&
-            key is not ("registration" or "registration-otp"))
+
+        if (key == "registration-password" && !_controller.CanOpenRegistrationPassword)
+            key = "login";
+
+        if (IsRegistrationPage(_currentPage) && !IsRegistrationPage(key))
             _controller.ResetRegistration();
-        // Khong luu mat khau / OTP tren Control khi roi khoi buoc.
         if (_currentPage == "login" && key != "login")
+        {
             _loginPage.PasswordInput.Clear();
+            if (key != "machine")
+                _loginPage.RegistrationNotice.Visible = false;
+        }
+       
+        
         if (_currentPage == "reset" && key != "reset")
         {
             _resetPage.NewPasswordInput.Clear();
             _resetPage.ConfirmPasswordInput.Clear();
         }
+        if (_currentPage == "machine" && key != "machine")
+            _machinePage.EnrollmentCodeInput.Clear();
         if (_currentPage == "otp" && key != "otp" && key != "reset")
             _otpPage.OtpInput.Clear();
         if (key is "login" or "machine")
@@ -366,10 +416,11 @@ public sealed class MainForm : Form
 
         AcceptButton = key switch
         {
-            "machine" => _machinePage.HandshakeButton,
+            "machine" => _machinePage.DefaultButton,
             "login" => _loginPage.LoginButton,
             "registration" => _registrationPage.ContinueButton,
             "registration-otp" => _registrationOtpPage.VerifyButton,
+            "registration-password" => _registrationPasswordPage.CompleteButton,
             "client-dashboard" => _clientPage.LogoutButton,
             "admin-dashboard" => _adminPage.LogoutButton,
             "forgot" => _forgotPage.RequestOtpButton,
@@ -383,10 +434,11 @@ public sealed class MainForm : Form
         {
             Control focus = key switch
             {
-                "machine" => _machinePage.MachineNameInput,
+                "machine" => _machinePage.FirstInput,
                 "login" => _loginPage.UsernameInput,
                 "registration" => _registrationPage.FullNameInput,
                 "registration-otp" => _registrationOtpPage.OtpInput,
+                "registration-password" => _registrationPasswordPage.PasswordInput,
                 "forgot" => _forgotPage.IdentifierInput,
                 "otp" => _otpPage.OtpInput,
                 "reset" => _resetPage.NewPasswordInput,
@@ -425,6 +477,9 @@ public sealed class MainForm : Form
         return false;
     }
 
+    /// <summary>Loại máy do Server trả về, hiện ở trang thiết lập để biết vì sao không đổi được.</summary>
+    internal string? DeviceTypeNote;
+
     internal void RenderConnectionState(ConnectionDisplayState state)
     {
         (string text, Color color) = state switch
@@ -443,7 +498,8 @@ public sealed class MainForm : Form
         };
         _connectionStatus.Text = text;
         _connectionStatus.ForeColor = color;
-        _machinePage.MachineStatusLabel.Text = text.Replace('\n', ' ');
+        _machinePage.MachineStatusLabel.Text = text.Replace('\n', ' ') +
+            (state == ConnectionDisplayState.MachineVerified ? DeviceTypeNote : null);
         _machinePage.MachineStatusLabel.ForeColor = color;
     }
 }

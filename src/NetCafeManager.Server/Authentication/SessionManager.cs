@@ -10,6 +10,31 @@ public sealed class SessionManager
     private readonly ConcurrentDictionary<string, UserSession> _sessions =
         new(StringComparer.Ordinal);
 
+    // Orders "create a token" against "revoke all tokens of the account".
+    private readonly object _sync = new();
+    private readonly Dictionary<Guid, long> _lastRevocation = [];
+    private long _revocations;
+
+    /// <summary>
+    /// Take it before reading the account. A login that started before a revocation and
+    /// finishes after it checked the old state and must not get a token.
+    /// </summary>
+    public long RevocationMark
+    {
+        get { lock (_sync) return _revocations; }
+    }
+
+    public UserSession? TryCreate(UserAccount account, DateTimeOffset now, long revocationMark)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        lock (_sync)
+        {
+            return _lastRevocation.GetValueOrDefault(account.Id) > revocationMark
+                ? null
+                : Create(account, now);
+        }
+    }
+
     public UserSession Create(UserAccount account, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(account);
@@ -57,16 +82,20 @@ public sealed class SessionManager
 
     public int RevokeAllForUser(Guid userId)
     {
-        int revokedCount = 0;
-        foreach ((string token, UserSession session) in _sessions)
+        lock (_sync)
         {
-            if (session.UserId == userId && _sessions.TryRemove(token, out _))
+            _lastRevocation[userId] = ++_revocations;
+            int revokedCount = 0;
+            foreach ((string token, UserSession session) in _sessions)
             {
-                revokedCount++;
+                if (session.UserId == userId && _sessions.TryRemove(token, out _))
+                {
+                    revokedCount++;
+                }
             }
-        }
 
-        return revokedCount;
+            return revokedCount;
+        }
     }
 
     private static string CreateSecureToken()

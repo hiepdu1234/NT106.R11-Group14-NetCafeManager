@@ -24,11 +24,8 @@ public sealed class MailKitPasswordResetCodeSender : IPasswordResetCodeSender
         ArgumentException.ThrowIfNullOrWhiteSpace(email);
         if (otp is not { Length: 6 } || !otp.All(char.IsAsciiDigit))
             throw new ArgumentException("Invalid OTP format.", nameof(otp));
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(30));
 
         var message = new MimeMessage();
-        message.From.Add(new MailboxAddress(_options.FromName, _options.FromEmail));
         message.To.Add(MailboxAddress.Parse(email));
         message.Subject = "Mã xác nhận đặt lại mật khẩu NetCafeManager";
         message.Body = new TextPart("plain")
@@ -38,18 +35,31 @@ public sealed class MailKitPasswordResetCodeSender : IPasswordResetCodeSender
                 + "Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này."
         };
 
+        await DeliverAsync(_options, message, cancellationToken);
+    }
+
+    /// <summary>Fills in the sender and hands the message to the configured mail server.</summary>
+    internal static async Task DeliverAsync(
+        SmtpOptions options,
+        MimeMessage message,
+        CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        message.From.Add(new MailboxAddress(options.FromName, options.FromEmail));
+
         using var client = new SmtpClient { Timeout = 30_000 };
         await client.ConnectAsync(
-            _options.Host,
-            _options.Port,
-            ToSecureSocketOptions(_options.SecurityMode),
+            options.Host,
+            options.Port,
+            ToSecureSocketOptions(options.SecurityMode),
             deadline.Token);
 
-        if (!string.IsNullOrWhiteSpace(_options.Username))
+        if (!string.IsNullOrWhiteSpace(options.Username))
         {
             await client.AuthenticateAsync(
-                _options.Username,
-                _options.Password,
+                options.Username,
+                options.Password,
                 deadline.Token);
         }
 

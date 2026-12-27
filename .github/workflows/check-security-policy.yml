@@ -1,0 +1,69 @@
+name: Check security policy
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/check-security-policy.yml
+      - src/NetCafeManager.Server/**
+      - src/NetCafeManager.Shared/**
+      - src/NetCafeManager.Client/**
+      - src/NetCafeManager.Infrastructure/**
+      - tests/NetCafeManager.ClientProtocolSmoke/**
+      - tests/NetCafeManager.MachinePairingSmoke/**
+      - tests/NetCafeManager.SecurityPolicySmoke/**
+      - database/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-policy-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: NetCafe_CI_2026!Only
+        ports:
+          - 1433:1433
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Wait for SQL Server
+        shell: bash
+        run: |
+          set -euo pipefail
+          SQL_CONTAINER="${{ job.services.sqlserver.id }}"
+          for attempt in {1..45}; do
+            if docker exec "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd \
+              -S localhost -U sa -P 'NetCafe_CI_2026!Only' -C \
+              -Q 'SELECT 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs "$SQL_CONTAINER"
+          exit 1
+      # The suite creates its own database from the migrations and drops it at the end.
+      - name: Run security policy smoke test
+        env:
+          NETCAFE_SECURITY_TEST_DB_CONNECTION: Server=127.0.0.1,1433;Database=NetCafeManager_Security_Test;User ID=sa;Password=NetCafe_CI_2026!Only;Encrypt=True;TrustServerCertificate=True;
+        run: dotnet run --project tests/NetCafeManager.SecurityPolicySmoke --configuration Release
+
+  client-protocol-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run client protocol smoke test
+        run: dotnet run --project tests/NetCafeManager.ClientProtocolSmoke --configuration Release
+      - name: Run machine pairing smoke test
+        run: dotnet run --project tests/NetCafeManager.MachinePairingSmoke --configuration Release

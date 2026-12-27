@@ -6,12 +6,23 @@ namespace NetCafeManager.Shared.Networking;
 
 public static class FrameProtocol
 {
+    /// <summary>The longest message the server accepts from a machine.</summary>
     public const int MaxPayloadSize = 64 * 1024;
+
+    /// <summary>
+    /// The longest answer of the server. The lists of the administrator (log, customers, stock)
+    /// are sent in one piece and are longer than any request.
+    /// </summary>
+    public const int MaxResponseSize = 4 * 1024 * 1024;
+
+    /// <summary>For id, replyTo, type and machineId. Ids are GUIDs, machine names have at most 50.</summary>
+    public const int MaxEnvelopeFieldLength = 64;
 
     public static async Task SendAsync(
         Stream stream,
         NetworkMessage message,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxPayloadSize = MaxPayloadSize)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(message);
@@ -28,7 +39,7 @@ public static class FrameProtocol
             JsonSerializer.SerializeToUtf8Bytes(outgoing);
 
         if (payload.Length == 0 ||
-            payload.Length > MaxPayloadSize)
+            payload.Length > maxPayloadSize)
         {
             throw new InvalidDataException(
                 "Kich thuoc thong diep khong hop le.");
@@ -46,7 +57,8 @@ public static class FrameProtocol
 
     public static async Task<NetworkMessage?> ReceiveAsync(
         Stream stream,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxPayloadSize = MaxPayloadSize)
     {
         ArgumentNullException.ThrowIfNull(stream);
         cancellationToken.ThrowIfCancellationRequested();
@@ -67,7 +79,7 @@ public static class FrameProtocol
             BinaryPrimitives.ReadInt32BigEndian(header);
 
         if (payloadLength <= 0 ||
-            payloadLength > MaxPayloadSize)
+            payloadLength > maxPayloadSize)
         {
             throw new InvalidDataException(
                 "Length-Prefix khong hop le.");
@@ -104,6 +116,14 @@ public static class FrameProtocol
             message.Data.ValueKind == JsonValueKind.Undefined)
         {
             throw new InvalidDataException("Thong diep thieu id, type hoac data.");
+        }
+
+        if (message.Id.Length > MaxEnvelopeFieldLength ||
+            message.Type.Length > MaxEnvelopeFieldLength ||
+            message.ReplyTo?.Length > MaxEnvelopeFieldLength ||
+            message.MachineId?.Length > MaxEnvelopeFieldLength)
+        {
+            throw new InvalidDataException("Thong diep co id, type hoac machineId qua dai.");
         }
     }
 }

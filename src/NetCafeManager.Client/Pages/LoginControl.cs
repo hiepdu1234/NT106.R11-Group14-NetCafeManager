@@ -22,8 +22,10 @@ internal sealed class LoginControl : UserControl
     internal Button ForgotPasswordButton { get; } =
         NewButton("Quên mật khẩu?");
 
-    internal Button RegistrationButton { get; } = NewButton("Đăng ký tài khoản (Demo)");
+    internal Button RegistrationButton { get; } = NewButton("Đăng ký tài khoản");
 
+    internal Label RegistrationNotice { get; } = Hint(
+    "Chưa xác nhận được kết quả đăng ký. Hãy thử đăng nhập trước khi đăng ký lại.");
     public event EventHandler? RegistrationRequested;
 
     private readonly CheckBox _showPassword =
@@ -53,6 +55,9 @@ internal sealed class LoginControl : UserControl
 
         AddItem(page, Hint(
             "Thiết bị phải được xác thực trước khi đăng nhập."));
+        RegistrationNotice.Visible = false;
+        RegistrationNotice.ForeColor = Theme.Error;
+        AddItem(page, RegistrationNotice);
 
         AddField(page, "Tên đăng nhập", UsernameInput);
 

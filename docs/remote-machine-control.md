@@ -25,6 +25,10 @@ Nếu Client mất kết nối trước khi Server lưu kết quả, heartbeat s
 lệnh chưa hoàn tất. Client dùng CommandId để tránh xử lý đồng thời cùng một
 lệnh.
 
+Lệnh không có kết quả sau 2 phút thì hết hạn: trạng thái ThatBai, mã lỗi HET_HAN.
+Lệnh hết hạn không được gửi lại và không chặn lệnh sau. Nếu máy đã làm xong nhưng
+kết quả về muộn vì mất mạng, Server vẫn ghi nhận kết quả đó.
+
 ## Dữ liệu và nhật ký
 
 Migration 006_admin_audit_machine_history.sql bổ sung:

@@ -1,6 +1,10 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
+using NetCafeManager.Server.Persistence;
+using NetCafeManager.Server.Sync;
+using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Server.Machines;
@@ -21,9 +25,16 @@ public sealed class MachineHeartbeatService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<SessionResult<MachineHeartbeatAck>> RecordAsync(
+    public Task<SessionResult<MachineHeartbeatAck>> RecordAsync(
         VerifiedMachine machine,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => RecordCoreAsync(machine, cancellationToken),
+            cancellationToken);
+
+    private async Task<SessionResult<MachineHeartbeatAck>> RecordCoreAsync(
+        VerifiedMachine machine,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(machine);
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -35,6 +46,10 @@ public sealed class MachineHeartbeatService
         }
 
         await using var db = new NetCafeDbContext(_options);
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            IsolationLevel.ReadCommitted,
+            cancellationToken);
+        await SqlConcurrency.LockComputerAsync(db, machine.ComputerId, cancellationToken);
         Computer? computer = await db.Computers.SingleOrDefaultAsync(
             row => row.Id == machine.ComputerId &&
                    row.Name == machine.MachineName,
@@ -46,18 +61,17 @@ public sealed class MachineHeartbeatService
                 "Khong tim thay may tram.");
         }
 
-        // A remotely locked workstation must keep its control channel alive so
-        // it can receive a later unlock from an administrator. Starting a paid
-        // session is still blocked by UsageSessionService unless the status is
-        // Available.
-        if (computer.Status is ComputerStatuses.Maintenance or
-            ComputerStatuses.Incident)
+        if (computer.KeyRevokedAtUtc is not null)
         {
             return SessionResult<MachineHeartbeatAck>.Failure(
-                "HEARTBEAT_MACHINE_UNAVAILABLE",
-                "May tram dang bi khoa, bao tri hoac gap su co.");
+                "HEARTBEAT_KEY_REVOKED",
+                "Khoa xac thuc cua may tram da bi thu hoi.");
         }
 
+        // Remotely locked, maintenance, or incident workstations keep their control
+        // channel alive so they can render the lock/maintenance reason screen and
+        // automatically unlock when an administrator restores Available status.
+        bool stateChanged = computer.ConnectionStatus != MachineConnectionStatuses.Normal;
         computer.LastHeartbeatAtUtc = now.UtcDateTime;
         if (computer.Status == ComputerStatuses.Disconnected)
         {
@@ -69,37 +83,82 @@ public sealed class MachineHeartbeatService
             computer.Status = hasActiveSession
                 ? ComputerStatuses.InUse
                 : ComputerStatuses.Available;
+            stateChanged = true;
+        }
+
+        if (stateChanged)
+        {
+            MachineSyncOutboxRecorder.StageChange(
+                db,
+                computer,
+                now.UtcDateTime,
+                eventType: "MachineHeartbeatRecovered",
+                connectionStatus: MachineConnectionStatuses.Normal);
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return SessionResult<MachineHeartbeatAck>.Success(
             new MachineHeartbeatAck(
                 computer.Id,
                 now,
                 (int)HeartbeatDefaults.Interval.TotalSeconds,
-                ComputerStatus: computer.Status),
+                ComputerStatus: computer.Status,
+                MaintenanceReason: computer.MaintenanceReason),
             "Server da nhan heartbeat.");
     }
 
-    public async Task MarkDisconnectedAsync(
+    public Task MarkDisconnectedAsync(
         VerifiedMachine machine,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            async () =>
+            {
+                await MarkDisconnectedCoreAsync(machine, cancellationToken);
+                return true;
+            },
+            cancellationToken);
+
+    private async Task MarkDisconnectedCoreAsync(
+        VerifiedMachine machine,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(machine);
         await using var db = new NetCafeDbContext(_options);
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            IsolationLevel.ReadCommitted,
+            cancellationToken);
+        await SqlConcurrency.LockComputerAsync(db, machine.ComputerId, cancellationToken);
         Computer? computer = await db.Computers.SingleOrDefaultAsync(
             row => row.Id == machine.ComputerId &&
                    row.Name == machine.MachineName,
             cancellationToken);
-        if (computer is null ||
-            computer.Status is ComputerStatuses.Locked or
-                ComputerStatuses.Maintenance or
-                ComputerStatuses.Incident)
+        if (computer is null)
         {
             return;
         }
 
-        computer.Status = ComputerStatuses.Disconnected;
+        DateTime utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        bool statusChanged = false;
+        if (computer.Status is not (ComputerStatuses.Locked or
+            ComputerStatuses.Maintenance or
+            ComputerStatuses.Incident))
+        {
+            statusChanged = computer.Status != ComputerStatuses.Disconnected;
+            computer.Status = ComputerStatuses.Disconnected;
+        }
+
+        if (statusChanged || computer.ConnectionStatus != MachineConnectionStatuses.Disconnected)
+        {
+            MachineSyncOutboxRecorder.StageChange(
+                db,
+                computer,
+                utcNow,
+                eventType: "MachineDisconnected",
+                connectionStatus: MachineConnectionStatuses.Disconnected);
+        }
+
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 }

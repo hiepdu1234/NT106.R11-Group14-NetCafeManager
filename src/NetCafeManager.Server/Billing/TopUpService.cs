@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
+using NetCafeManager.Server.Logging;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Billing;
 
@@ -23,10 +25,18 @@ public sealed class TopUpService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<BillingResult<TopUpReceipt>> TopUpAsync(
+    public Task<BillingResult<TopUpReceipt>> TopUpAsync(
         AuthenticatedUser actor,
         TopUpRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => TopUpCoreAsync(actor, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<BillingResult<TopUpReceipt>> TopUpCoreAsync(
+        AuthenticatedUser actor,
+        TopUpRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!AdministratorGuard.IsAdministrator(actor))
@@ -57,7 +67,7 @@ public sealed class TopUpService
 
         await using var db = new NetCafeDbContext(_options);
         await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
+            IsolationLevel.ReadCommitted,
             cancellationToken);
 
         await AcquireLockAsync(
@@ -68,6 +78,7 @@ public sealed class TopUpService
             db,
             $"NetCafeManager:TopUp:Account:{request.CustomerId:N}",
             cancellationToken);
+        await SqlConcurrency.LockAccountAsync(db, request.CustomerId, cancellationToken);
 
         TopUpTransaction? previous = await db.TopUpTransactions
             .Include(row => row.HourPackage)
@@ -175,8 +186,9 @@ public sealed class TopUpService
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!SqlConcurrency.IsLockConflict(ex))
         {
+            ServerLog.Error("DATABASE_WRITE_FAILED", "Khong ghi duoc giao dich nap tien.", ex);
             return BillingResult<TopUpReceipt>.Failure(
                 "TOPUP_SAVE_FAILED",
                 "Không thể ghi nhận giao dịch nạp tiền. Hãy kiểm tra mã yêu cầu và thử lại.");

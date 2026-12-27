@@ -10,9 +10,9 @@ internal sealed class RegistrationOtpControl : UserControl
     internal Label ResendCountdownLabel { get; } = Hint("");
     private readonly System.Windows.Forms.Timer _clock = new() { Interval = 250 };
     public event EventHandler? ClockTick;
-    internal TextBox OtpInput { get; } = NewTextBox("6 chữ số thử nghiệm");
-    internal Button VerifyButton { get; } = NewButton("Xác minh (Demo)", true);
-    internal Button ResendButton { get; } = NewButton("Gửi lại mã mô phỏng");
+    internal TextBox OtpInput { get; } = NewTextBox("Mã OTP gồm 6 chữ số");
+    internal Button VerifyButton { get; } = NewButton("Xác minh OTP", true);
+    internal Button ResendButton { get; } = NewButton("Gửi lại OTP");
     internal Button BackButton { get; } = NewButton("Quay lại đăng ký");
     public event EventHandler? VerifyRequested;
     public event EventHandler? ResendRequested;
@@ -22,7 +22,9 @@ internal sealed class RegistrationOtpControl : UserControl
     {
         Dock = DockStyle.Fill;
         OtpInput.MaxLength = 6;
-        var page = NewPage("XÁC MINH ĐĂNG KÝ – DEMO", "Không có email thật. Mã thử nghiệm là 123456; hết hạn sau 2 phút.");
+        var page = NewPage(
+           "XÁC MINH EMAIL",
+           "Bước 2/3 - Nhập mã OTP nếu bạn đã nhận được email.");
         AddItem(page, EmailLabel);
         AddItem(page, AttemptLabel);
         AddItem(page, ExpiryLabel);

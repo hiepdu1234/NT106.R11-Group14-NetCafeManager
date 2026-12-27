@@ -10,6 +10,7 @@ public sealed class AdministrativeAudit
     public bool Succeeded { get; set; }
     public required string Description { get; set; }
     public DateTime CreatedAtUtc { get; set; }
+    public string? SourceMachine { get; set; }
 
     public Account AdministratorAccount { get; set; } = null!;
 }
