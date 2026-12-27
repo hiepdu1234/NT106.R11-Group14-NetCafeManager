@@ -478,6 +478,74 @@ await using (var db = new NetCafeDbContext(options))
 
 Console.WriteLine("[PASS] Kiem tra rollback transaction.");
 
+// ============================================
+// TEST 10: NHIEU KHACH MUA CUNG LUC
+// ============================================
+
+// Moi khach gui 2 yeu cau cung luc cho cung mot san pham.
+// Khong yeu cau nao duoc loi vi khoa cheo trong SQL Server.
+
+const int crowdSize = 8;
+Guid[] crowdIds = Enumerable.Range(0, crowdSize).Select(_ => Guid.NewGuid()).ToArray();
+long[] crowdSessionIds;
+int crowdProductId;
+
+await using (var db = new NetCafeDbContext(options))
+{
+    var hash = hasher.HashPassword("Smoke!12345");
+    db.Accounts.AddRange(crowdIds.Select((id, index) => NewAccount(
+        id, $"crowd{index}-{suffix}", UserRole.Client, hash, 100_000m)));
+    Computer[] crowdComputers = crowdIds.Select((_, index) => new Computer
+    {
+        Name = $"CROWD-{index}-{suffix}",
+        Status = "DangSuDung"
+    }).ToArray();
+    db.Computers.AddRange(crowdComputers);
+    await db.SaveChangesAsync();
+
+    UsageSession[] crowdSessions = crowdIds
+        .Select((id, index) => NewSession(crowdComputers[index].Id, id, false))
+        .ToArray();
+    ServiceItem crowdProduct = NewProduct($"Crowd-{suffix}", 1_000m, 1_000);
+    db.UsageSessions.AddRange(crowdSessions);
+    db.ServiceItems.Add(crowdProduct);
+    await db.SaveChangesAsync();
+
+    crowdSessionIds = crowdSessions.Select(session => session.Id).ToArray();
+    crowdProductId = crowdProduct.Id;
+}
+
+InventoryResult<ProductPurchaseReceipt>[] crowdResults = await Task.WhenAll(
+    Enumerable.Range(0, crowdSize * 2).Select(number =>
+    {
+        int index = number % crowdSize;
+        return service.PurchaseAsync(
+            new AuthenticatedUser(
+                crowdIds[index], $"crowd{index}-{suffix}", UserRole.Client, 100_000m),
+            crowdSessionIds[index],
+            new PurchaseProductRequest(crowdProductId, 1, Guid.NewGuid()));
+    }));
+
+Assert(crowdResults.All(result => result.IsSuccess),
+    "Mua cung luc phai thanh cong het.");
+
+await using (var db = new NetCafeDbContext(options))
+{
+    int? stock = await db.ServiceItems
+        .Where(row => row.Id == crowdProductId)
+        .Select(row => row.StockQuantity)
+        .SingleAsync();
+    int rightBalances = await db.Accounts.CountAsync(
+        row => crowdIds.Contains(row.Id) && row.Balance == 98_000m);
+
+    Assert(stock == 1_000 - crowdSize * 2,
+        "Ton kho sai khi nhieu khach mua cung luc.");
+    Assert(rightBalances == crowdSize,
+        "So du sai khi nhieu khach mua cung luc.");
+}
+
+Console.WriteLine("[PASS] Nhieu khach mua cung luc.");
+
 Console.WriteLine("----------------------------------");
 Console.WriteLine("ALL PRODUCT PURCHASE TESTS PASSED");
 Console.WriteLine("----------------------------------");

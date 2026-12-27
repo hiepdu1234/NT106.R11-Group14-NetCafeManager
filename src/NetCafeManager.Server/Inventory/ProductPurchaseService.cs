@@ -90,6 +90,7 @@ public sealed class ProductPurchaseService
             cancellationToken);
         await SqlConcurrency.LockAccountAsync(db, actor.Id, cancellationToken);
         await SqlConcurrency.LockServiceItemAsync(db, request.ProductId, cancellationToken);
+        await SqlConcurrency.LockUsageSessionAsync(db, usageSessionId, cancellationToken);
 
         Account? account = await db.Accounts.SingleOrDefaultAsync(
             x => x.Id == actor.Id && x.IsActive && x.Role == UserRole.Client.ToString(), cancellationToken);
