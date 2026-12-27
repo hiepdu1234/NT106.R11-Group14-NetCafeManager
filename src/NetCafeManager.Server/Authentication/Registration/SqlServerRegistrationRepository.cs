@@ -5,17 +5,19 @@ using Microsoft.EntityFrameworkCore.Storage;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Shared.Authentication;
+using NetCafeManager.Shared.Security;
 
 namespace NetCafeManager.Server.Authentication.Registration;
 
 /// <summary>
-/// Production SQL Server repository implementing transactional registration state
-/// transitions serialized across processes via sp_getapplock.
-/// Never logs credentials, OTP values, email addresses, or verification proofs.
+/// SQL Server adapter for the immutable registration contract from PR #49.
+/// A transaction-owned application lock serializes registration transitions
+/// across Server processes, not merely threads in one process.
 /// </summary>
 public sealed class SqlServerRegistrationRepository : IRegistrationRepository
 {
-    private const string LockResource = "NetCafeManager:Registration:Global";
+    private const string RegistrationLockName = "NetCafeManager:Registration:Global";
+    private const string CaseInsensitiveCollation = "Latin1_General_100_CI_AS";
     private readonly DbContextOptions<NetCafeDbContext> _options;
 
     public SqlServerRegistrationRepository(string connectionString)
@@ -34,197 +36,177 @@ public sealed class SqlServerRegistrationRepository : IRegistrationRepository
         cancellationToken.ThrowIfCancellationRequested();
 
         await using var db = new NetCafeDbContext(_options);
-        await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.ReadCommitted,
-            cancellationToken);
+        await using IDbContextTransaction transaction =
+            await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
 
         try
         {
-            await AcquireRegistrationLockAsync(db, cancellationToken);
-            var tx = new SqlRegistrationTransaction(db, transaction);
-            T result = await action(tx, cancellationToken);
+            await AcquireRegistrationLockAsync(db, transaction, cancellationToken);
+            var adapter = new RegistrationTransaction(db, transaction);
+            T result = await action(adapter, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return result;
         }
         catch
         {
-            try
-            {
-                await transaction.RollbackAsync(CancellationToken.None);
-            }
-            catch
-            {
-                // Disposing the uncommitted transaction guarantees rollback on SQL Server.
-            }
-
+            try { await transaction.RollbackAsync(CancellationToken.None); }
+            catch { /* Preserve the original exception. */ }
             throw;
         }
     }
 
-    private static Task<int> AcquireRegistrationLockAsync(
+    private static async Task AcquireRegistrationLockAsync(
         NetCafeDbContext db,
-        CancellationToken cancellationToken) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
-            DECLARE @LockResult int;
-            EXEC @LockResult = sys.sp_getapplock
-                @Resource = {LockResource},
+        IDbContextTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction.GetDbTransaction();
+        command.CommandText = """
+            DECLARE @lockResult int;
+            EXEC @lockResult = sys.sp_getapplock
+                @Resource = @resource,
                 @LockMode = 'Exclusive',
                 @LockOwner = 'Transaction',
-                @LockTimeout = 10000;
-            IF @LockResult < 0
-                THROW 51010, N'Cannot acquire registration lock.', 1;
-            """, cancellationToken);
+                @LockTimeout = @lockTimeout,
+                @DbPrincipal = 'public';
+            SELECT @lockResult;
+            """;
+        var resource = command.CreateParameter();
+        resource.ParameterName = "@resource";
+        resource.Value = RegistrationLockName;
+        command.Parameters.Add(resource);
+        var timeout = command.CreateParameter();
+        timeout.ParameterName = "@lockTimeout";
+        timeout.Value = 15_000;
+        command.Parameters.Add(timeout);
 
-    private sealed class SqlRegistrationTransaction(
+        object? scalar = await command.ExecuteScalarAsync(cancellationToken);
+        int result = Convert.ToInt32(scalar, System.Globalization.CultureInfo.InvariantCulture);
+        if (result < 0)
+            throw new TimeoutException($"Không lấy được khóa SQL đăng ký (sp_getapplock: {result}).");
+    }
+
+    private sealed class RegistrationTransaction(
         NetCafeDbContext db,
         IDbContextTransaction transaction) : IRegistrationTransaction
     {
-        public async Task<bool> AccountExistsAsync(
-            string username,
-            string email,
-            CancellationToken cancellationToken)
+        public Task<bool> AccountExistsAsync(
+            string username, string email, CancellationToken cancellationToken)
         {
-            string normalizedUser = username?.Trim() ?? string.Empty;
-            string normalizedEmail = email?.Trim() ?? string.Empty;
-            return await db.Accounts
-                .AsNoTracking()
-                .AnyAsync(
-                    row => row.Username == normalizedUser || row.Email == normalizedEmail,
-                    cancellationToken);
+            string normalizedUsername = username.Trim();
+            string normalizedEmail = email.Trim();
+            return db.Accounts.AsNoTracking().AnyAsync(account =>
+                EF.Functions.Collate(account.Username, CaseInsensitiveCollation) == normalizedUsername ||
+                EF.Functions.Collate(account.Email, CaseInsensitiveCollation) == normalizedEmail,
+                cancellationToken);
         }
 
         public async Task<RegistrationChallenge?> FindAsync(
-            Guid registrationId,
-            CancellationToken cancellationToken)
+            Guid registrationId, CancellationToken cancellationToken)
         {
-            RegistrationOtp? row = await db.RegistrationOtps
-                .AsNoTracking()
-                .SingleOrDefaultAsync(x => x.Id == registrationId, cancellationToken);
-            return row is null ? null : ToDomain(row);
+            RegistrationChallengeEntity? entity = await db.RegistrationChallenges
+                .SingleOrDefaultAsync(item => item.Id == registrationId, cancellationToken);
+            return entity is null ? null : ToModel(entity);
         }
 
         public async Task<IReadOnlyList<RegistrationChallenge>> FindRecentAsync(
-            string username,
-            string email,
-            DateTimeOffset sinceUtc,
+            string username, string email, DateTimeOffset sinceUtc,
             CancellationToken cancellationToken)
         {
-            string normalizedUser = username?.Trim() ?? string.Empty;
-            string normalizedEmail = email?.Trim() ?? string.Empty;
-            DateTime cutoff = sinceUtc.UtcDateTime;
-
-            List<RegistrationOtp> rows = await db.RegistrationOtps
+            string normalizedUsername = username.Trim();
+            string normalizedEmail = email.Trim();
+            List<RegistrationChallengeEntity> entities = await db.RegistrationChallenges
                 .AsNoTracking()
-                .Where(row =>
-                    row.CreatedAtUtc >= cutoff &&
-                    (row.Username == normalizedUser || row.Email == normalizedEmail))
-                .OrderByDescending(row => row.CreatedAtUtc)
+                .Where(item => item.CreatedAtUtc >= sinceUtc.UtcDateTime &&
+                    (EF.Functions.Collate(item.Username, CaseInsensitiveCollation) == normalizedUsername ||
+                     (item.Username == "" && EF.Functions.Collate(item.Identifier, CaseInsensitiveCollation) == normalizedUsername) ||
+                     EF.Functions.Collate(item.Email, CaseInsensitiveCollation) == normalizedEmail))
+                .OrderByDescending(item => item.CreatedAtUtc)
                 .ToListAsync(cancellationToken);
-
-            return rows.Select(ToDomain).ToArray();
+            return entities.Select(ToModel).ToArray();
         }
 
         public async Task InvalidateOutstandingAsync(
-            string username,
-            string email,
-            CancellationToken cancellationToken)
+            string username, string email, CancellationToken cancellationToken)
         {
-            string normalizedUser = username?.Trim() ?? string.Empty;
-            string normalizedEmail = email?.Trim() ?? string.Empty;
-
-            List<RegistrationOtp> outstanding = await db.RegistrationOtps
-                .Where(row =>
-                    !row.IsUsed &&
-                    (row.Username == normalizedUser || row.Email == normalizedEmail))
+            string normalizedUsername = username.Trim();
+            string normalizedEmail = email.Trim();
+            List<RegistrationChallengeEntity> outstanding = await db.RegistrationChallenges
+                .Where(item => !item.IsUsed &&
+                    (EF.Functions.Collate(item.Username, CaseInsensitiveCollation) == normalizedUsername ||
+                     (item.Username == "" && EF.Functions.Collate(item.Identifier, CaseInsensitiveCollation) == normalizedUsername) ||
+                     EF.Functions.Collate(item.Email, CaseInsensitiveCollation) == normalizedEmail))
                 .ToListAsync(cancellationToken);
 
-            if (outstanding.Count == 0)
-            {
-                return;
-            }
+            foreach (RegistrationChallengeEntity entity in outstanding)
+                entity.IsUsed = true;
 
-            foreach (RegistrationOtp row in outstanding)
-            {
-                row.IsUsed = true;
-            }
-
-            await db.SaveChangesAsync(cancellationToken);
+            if (outstanding.Count > 0)
+                await db.SaveChangesAsync(cancellationToken);
         }
 
         public async Task SaveAsync(
-            RegistrationChallenge challenge,
-            CancellationToken cancellationToken)
+            RegistrationChallenge challenge, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(challenge);
+            RegistrationChallengeEntity? entity = db.RegistrationChallenges.Local
+                .FirstOrDefault(item => item.Id == challenge.Id);
+            entity ??= await db.RegistrationChallenges.FindAsync(
+                new object[] { challenge.Id }, cancellationToken);
 
-            RegistrationOtp? existing = await db.RegistrationOtps
-                .SingleOrDefaultAsync(row => row.Id == challenge.Id, cancellationToken);
-
-            if (existing is null)
+            if (entity is null)
             {
-                db.RegistrationOtps.Add(new RegistrationOtp
+                entity = new RegistrationChallengeEntity
                 {
                     Id = challenge.Id,
+                    Identifier = challenge.Username,
+                    OtpHash = challenge.OtpHashBase64,
                     FullName = challenge.FullName,
                     Username = challenge.Username,
                     Email = challenge.Email,
-                    OtpHashBase64 = challenge.OtpHashBase64,
-                    CreatedAtUtc = challenge.CreatedAtUtc.UtcDateTime,
-                    ExpiresAtUtc = challenge.ExpiresAtUtc.UtcDateTime,
-                    ResendAvailableAtUtc = challenge.ResendAvailableAtUtc.UtcDateTime,
-                    FailedAttempts = challenge.FailedAttempts,
-                    IsDelivered = challenge.IsDelivered,
-                    IsUsed = challenge.IsUsed,
-                    VerificationTokenHashBase64 = challenge.VerificationTokenHashBase64
-                });
-            }
-            else
-            {
-                existing.FullName = challenge.FullName;
-                existing.Username = challenge.Username;
-                existing.Email = challenge.Email;
-                existing.OtpHashBase64 = challenge.OtpHashBase64;
-                existing.CreatedAtUtc = challenge.CreatedAtUtc.UtcDateTime;
-                existing.ExpiresAtUtc = challenge.ExpiresAtUtc.UtcDateTime;
-                existing.ResendAvailableAtUtc = challenge.ResendAvailableAtUtc.UtcDateTime;
-                existing.FailedAttempts = challenge.FailedAttempts;
-                existing.IsDelivered = challenge.IsDelivered;
-                existing.IsUsed = challenge.IsUsed;
-                existing.VerificationTokenHashBase64 = challenge.VerificationTokenHashBase64;
+                    OtpHashBase64 = challenge.OtpHashBase64
+                };
+                db.RegistrationChallenges.Add(entity);
             }
 
+            entity.Identifier = challenge.Username;
+            entity.OtpHash = challenge.OtpHashBase64;
+            entity.FullName = challenge.FullName;
+            entity.Username = challenge.Username;
+            entity.Email = challenge.Email;
+            entity.OtpHashBase64 = challenge.OtpHashBase64;
+            entity.CreatedAtUtc = challenge.CreatedAtUtc.UtcDateTime;
+            entity.ExpiresAtUtc = challenge.ExpiresAtUtc.UtcDateTime;
+            entity.ResendAvailableAtUtc = challenge.ResendAvailableAtUtc.UtcDateTime;
+            entity.FailedAttempts = challenge.FailedAttempts;
+            entity.IsDelivered = challenge.IsDelivered;
+            entity.IsUsed = challenge.IsUsed;
+            entity.VerificationTokenHashBase64 = challenge.VerificationTokenHashBase64;
             await db.SaveChangesAsync(cancellationToken);
         }
 
         public async Task<bool> TryCreateClientAsync(
-            RegisteredClientAccount account,
-            CancellationToken cancellationToken)
+            RegisteredClientAccount account, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(account);
-            if (await AccountExistsAsync(account.Username, account.Email, cancellationToken))
-            {
-                return false;
-            }
-
-            const string savepoint = "BeforeCreateRegisteredClient";
-            await transaction.CreateSavepointAsync(savepoint, cancellationToken);
-
+            await transaction.CreateSavepointAsync("RegistrationAccountInsert", cancellationToken);
             var entity = new Account
             {
                 Id = account.Id,
-                Username = account.Username,
                 FullName = account.FullName,
+                Username = account.Username,
                 Email = account.Email,
                 PasswordAlgorithm = account.PasswordHash.Algorithm,
                 PasswordIterations = account.PasswordHash.Iterations,
                 PasswordSaltBase64 = account.PasswordHash.SaltBase64,
                 PasswordHashBase64 = account.PasswordHash.HashBase64,
-                Role = nameof(UserRole.Client),
-                Balance = 0m,
-                IsActive = true,
-                EmailVerified = true,
+                Role = account.Role.ToString(),
+                Balance = account.Balance,
+                IsActive = account.IsActive,
+                EmailVerified = account.EmailVerified,
                 CreatedAtUtc = account.CreatedAtUtc.UtcDateTime
             };
 
@@ -232,32 +214,40 @@ public sealed class SqlServerRegistrationRepository : IRegistrationRepository
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
+                await transaction.ReleaseSavepointAsync("RegistrationAccountInsert", cancellationToken);
                 return true;
             }
-            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+            catch (DbUpdateException exception) when (IsUniqueViolation(exception))
             {
+                await transaction.RollbackToSavepointAsync("RegistrationAccountInsert", cancellationToken);
                 db.Entry(entity).State = EntityState.Detached;
-                await transaction.RollbackToSavepointAsync(savepoint, CancellationToken.None);
                 return false;
             }
         }
 
-        private static bool IsUniqueConstraintViolation(DbUpdateException exception) =>
-            exception.InnerException is SqlException { Number: 2601 or 2627 };
+        private static bool IsUniqueViolation(DbUpdateException exception)
+        {
+            for (Exception? current = exception; current is not null; current = current.InnerException)
+            {
+                if (current is SqlException sqlException &&
+                    sqlException.Errors.Cast<SqlError>().Any(error => error.Number is 2601 or 2627))
+                    return true;
+            }
+            return false;
+        }
 
-        private static RegistrationChallenge ToDomain(RegistrationOtp row) =>
-            new(
-                row.Id,
-                row.FullName,
-                row.Username,
-                row.Email,
-                row.OtpHashBase64,
-                new DateTimeOffset(DateTime.SpecifyKind(row.CreatedAtUtc, DateTimeKind.Utc)),
-                new DateTimeOffset(DateTime.SpecifyKind(row.ExpiresAtUtc, DateTimeKind.Utc)),
-                new DateTimeOffset(DateTime.SpecifyKind(row.ResendAvailableAtUtc, DateTimeKind.Utc)),
-                row.FailedAttempts,
-                row.IsDelivered,
-                row.IsUsed,
-                row.VerificationTokenHashBase64);
+        private static RegistrationChallenge ToModel(RegistrationChallengeEntity entity) => new(
+            entity.Id,
+            entity.FullName,
+            entity.Username,
+            entity.Email,
+            entity.OtpHashBase64,
+            new DateTimeOffset(DateTime.SpecifyKind(entity.CreatedAtUtc, DateTimeKind.Utc)),
+            new DateTimeOffset(DateTime.SpecifyKind(entity.ExpiresAtUtc, DateTimeKind.Utc)),
+            new DateTimeOffset(DateTime.SpecifyKind(entity.ResendAvailableAtUtc, DateTimeKind.Utc)),
+            entity.FailedAttempts,
+            entity.IsDelivered,
+            entity.IsUsed,
+            entity.VerificationTokenHashBase64);
     }
 }

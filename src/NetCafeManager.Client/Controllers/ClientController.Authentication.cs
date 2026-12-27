@@ -49,7 +49,8 @@ internal sealed partial class ClientController
             LoginResponse result;
             using (var loginTimeout = new CancellationTokenSource(ClientTimeouts.UserAction))
             {
-                result = await SendResultOnClientAsync<LoginResponse, LoginRequest>(
+                result =
+                await SendResultOnClientAsync<LoginResponse, LoginRequest>(
                     source,
                     NetworkMessageTypes.AuthLogin,
                     new LoginRequest(username, password),

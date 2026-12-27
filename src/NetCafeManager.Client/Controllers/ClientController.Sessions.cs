@@ -252,7 +252,8 @@ internal sealed partial class ClientController
             _ => null
         };
 
-        if (command.CommandType == RemoteCommandTypes.UnlockComputer)
+        if (command.CommandType ==
+                                        RemoteCommandTypes.UnlockComputer)
         {
             succeeded = true;
         }
@@ -270,7 +271,9 @@ internal sealed partial class ClientController
                     using var timeout =
                         new CancellationTokenSource(
                             ClientTimeouts.UserAction);
-                    await CloseSessionOnServerAsync(source, endReason, timeout.Token);
+                    await CloseSessionOnServerAsync(
+                        source, endReason,
+                        timeout.Token);
                 }
 
                 succeeded = true;
@@ -301,7 +304,8 @@ internal sealed partial class ClientController
         {
             if (command.CommandType == RemoteCommandTypes.LockComputer)
                 _remoteLocked = true;
-            else if (command.CommandType == RemoteCommandTypes.UnlockComputer)
+            else if (command.CommandType ==
+                RemoteCommandTypes.UnlockComputer)
                 _remoteLocked = false;
 
             if (!_authenticated)

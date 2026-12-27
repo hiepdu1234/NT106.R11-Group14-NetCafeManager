@@ -152,7 +152,8 @@ try
         Guid.NewGuid());
     BillingResult<TopUpReceipt> topUp = Deserialize<BillingResult<TopUpReceipt>>(
         (await handler.HandleAsync(
-            Message(NetworkMessageTypes.AdminTopUp, topUpRequest),
+            Message(
+                NetworkMessageTypes.AdminTopUp, topUpRequest),
             context))!);
     Require(topUp.IsSuccess && topUp.Value?.NewBalance == 50_000m,
         "TCP quản trị phải nạp đúng giá trị gói giờ.");

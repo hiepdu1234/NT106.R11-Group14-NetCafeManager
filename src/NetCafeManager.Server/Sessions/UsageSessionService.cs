@@ -2,12 +2,12 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
-using NetCafeManager.Server.Logging;
-using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Server.Billing;
+using NetCafeManager.Server.Logging;
 using NetCafeManager.Server.Persistence;
 using NetCafeManager.Server.Sync;
+using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Billing;
 using NetCafeManager.Shared.Sessions;
 
@@ -16,6 +16,7 @@ namespace NetCafeManager.Server.Sessions;
 public sealed class UsageSessionService
 {
     private const int MaxEndReasonLength = 30;
+
     private const string ServerRestartedReason = "ServerKhoiDongLai";
 
     private readonly DbContextOptions<NetCafeDbContext> _options;
@@ -224,6 +225,7 @@ public sealed class UsageSessionService
         await using var transaction = await db.Database.BeginTransactionAsync(
             IsolationLevel.ReadCommitted,
             cancellationToken);
+
         UsageSession? session = await LockAndLoadAsync(db, sessionId, cancellationToken);
         if (session is null)
         {
@@ -286,7 +288,8 @@ public sealed class UsageSessionService
         int ended = 0;
         foreach (long sessionId in sessionIds)
         {
-            if ((await EndAsync(owner, sessionId, reason, cancellationToken)).IsSuccess)
+            if ((await EndAsync(owner, sessionId, reason,
+            cancellationToken)).IsSuccess)
             {
                 ended++;
             }
@@ -349,7 +352,8 @@ public sealed class UsageSessionService
         await using var transaction = await db.Database.BeginTransactionAsync(
             IsolationLevel.ReadCommitted,
             cancellationToken);
-        UsageSession? session = await LockAndLoadAsync(db, sessionId, cancellationToken);
+        UsageSession? session = await LockAndLoadAsync(db, sessionId,
+            cancellationToken);
         if (session is null ||
             session.EndedAtUtc is not null ||
             session.Status == UsageSessionStatuses.Ended)

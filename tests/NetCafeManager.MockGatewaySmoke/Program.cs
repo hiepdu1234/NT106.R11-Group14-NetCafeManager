@@ -1,9 +1,9 @@
 using System.Text.Json;
 using NetCafeManager.Client.Networking;
-using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Authentication;
-using NetCafeManager.Shared.Billing;
+using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Customers;
+using NetCafeManager.Shared.Billing;
 using NetCafeManager.Shared.Inventory;
 using NetCafeManager.Shared.Invoices;
 using NetCafeManager.Shared.Monitoring;
@@ -26,10 +26,11 @@ static async Task VerifyMachine(IServerGateway gateway, MockScenario scenario)
     try { await Request<SessionResult<ProcessReportResponse>>(gateway, NetworkMessageTypes.MachineProcessReport, new ProcessReportRequest(DateTimeOffset.UtcNow, [])); }
     catch (InvalidOperationException) { denied = true; }
     Check(denied, "Process report requires verified machine");
-    var begin = await Request<SessionResult<MachineHandshakeChallenge>>(gateway, NetworkMessageTypes.MachineHandshakeBegin, new MachineHandshakeBeginRequest("MOCK-PC"));
+    var begin = await gateway.SendAsync<MachineHandshakeBeginRequest, SessionResult<MachineHandshakeChallenge>>(
+        NetworkMessageTypes.MachineHandshakeBegin, new("MOCK-PC"), default);
     var challenge = begin.Value ?? throw new Exception("Missing mock challenge");
-    var completed = await Request<SessionResult<VerifiedMachine>>(gateway, NetworkMessageTypes.MachineHandshakeComplete,
-        new MachineHandshakeCompleteRequest(challenge.ChallengeId, MachineHandshakeProof.ComputeBase64(scenario.Key, challenge)));
+    var completed = await gateway.SendAsync<MachineHandshakeCompleteRequest, SessionResult<VerifiedMachine>>(
+        NetworkMessageTypes.MachineHandshakeComplete, new(challenge.ChallengeId, MachineHandshakeProof.ComputeBase64(scenario.Key, challenge)), default);
     Check(completed.IsSuccess, "Machine handshake");
 }
 
@@ -37,20 +38,20 @@ var scenario = new MockScenario("inventory");
 await using (var gateway = new MockServerGateway(scenario))
 {
     await VerifyMachine(gateway, scenario);
-    var bad = await Request<LoginResponse>(gateway, NetworkMessageTypes.AuthLogin, new LoginRequest("mock-admin", "wrong"));
+    var bad = await gateway.SendAsync<LoginRequest, LoginResponse>(NetworkMessageTypes.AuthLogin, new("mock-admin", "wrong"), default);
     Check(!bad.IsSuccess, "Wrong password rejected");
-    var admin = await Request<LoginResponse>(gateway, NetworkMessageTypes.AuthLogin, new LoginRequest("mock-admin", "MockTest123"));
+    var admin = await gateway.SendAsync<LoginRequest, LoginResponse>(NetworkMessageTypes.AuthLogin, new("mock-admin", "MockTest123"), default);
     Check(admin.IsSuccess && admin.User?.Role == UserRole.Administrator, "Admin login role");
-    Check((await Request<CustomerSummary[]>(gateway, NetworkMessageTypes.AdminCustomerList, new { })).Length > 0, "Customers");
+    Check((await gateway.SendAsync<object, CustomerSummary[]>(NetworkMessageTypes.AdminCustomerList, new { }, default)).Length > 0, "Customers");
     bool failed = false;
-    try { await Request<ServiceItemSummary[]>(gateway, NetworkMessageTypes.AdminInventoryList, new { }); }
+    try { await gateway.SendAsync<object, ServiceItemSummary[]>(NetworkMessageTypes.AdminInventoryList, new { }, default); }
     catch (InvalidOperationException) { failed = true; }
     Check(failed && gateway.State == ConnectionState.Connected, "Inventory fails without disconnecting");
-    Check((await Request<HourPackageSummary[]>(gateway, NetworkMessageTypes.AdminHourPackageList, new { })).Length > 0, "Other tab still works");
-    Check((await Request<ServiceItemSummary[]>(gateway, NetworkMessageTypes.AdminInventoryList, new { })).Length > 0, "Inventory retry");
-    Check((await Request<InvoiceSummary[]>(gateway, NetworkMessageTypes.AdminInvoiceList, new { })).Length > 0, "Invoices");
-    Check((await Request<MachineAdminSummary[]>(gateway, NetworkMessageTypes.AdminMachineList, new { })).Length > 0, "Machines");
-    Check((await Request<AdministrativeAuditSummary[]>(gateway, NetworkMessageTypes.AdminAuditList, new { })).Length > 0, "Audit");
+    Check((await gateway.SendAsync<object, HourPackageSummary[]>(NetworkMessageTypes.AdminHourPackageList, new { }, default)).Length > 0, "Other tab still works");
+    Check((await gateway.SendAsync<object, ServiceItemSummary[]>(NetworkMessageTypes.AdminInventoryList, new { }, default)).Length > 0, "Inventory retry");
+    Check((await gateway.SendAsync<object, InvoiceSummary[]>(NetworkMessageTypes.AdminInvoiceList, new { }, default)).Length > 0, "Invoices");
+    Check((await gateway.SendAsync<object, MachineAdminSummary[]>(NetworkMessageTypes.AdminMachineList, new { }, default)).Length > 0, "Machines");
+    Check((await gateway.SendAsync<object, AdministrativeAuditSummary[]>(NetworkMessageTypes.AdminAuditList, new { }, default)).Length > 0, "Audit");
 
     var host = await Request<HostLanInfoSummary>(gateway, NetworkMessageTypes.AdminHostLanInfo, new { });
     Check(host.Port == 5050 && host.LanIpv4Addresses.Count > 0 && !host.TlsEnabled && host.CertificateSha256 is null, "Host LAN direct response");
@@ -147,28 +148,31 @@ await using (var gateway = new MockServerGateway(scenario))
     ResponseMetadata.ValidateResponse(envelope);
     Check(envelope.IsSuccess == false && envelope.Message == ResponseMetadata.ReadString(envelope.Data, "message"), "Business rejection reason retained in response envelope");
 
-    using var canceled = new CancellationTokenSource();
-    canceled.Cancel();
+    using var canceled = new CancellationTokenSource(); canceled.Cancel();
     bool wasCanceled = false;
     try { await gateway.SendAsync<object, JsonElement>(NetworkMessageTypes.AdminAuditList, new { }, canceled.Token); }
     catch (OperationCanceledException) { wasCanceled = true; }
     Check(wasCanceled, "Cancellation");
-    await Request<JsonElement>(gateway, NetworkMessageTypes.AuthLogout, new { });
-    var client = await Request<LoginResponse>(gateway, NetworkMessageTypes.AuthLogin, new LoginRequest("mock-client", "MockTest123"));
+    await gateway.SendAsync<object, JsonElement>(NetworkMessageTypes.AuthLogout, new { }, default);
+    var client = await gateway.SendAsync<LoginRequest, LoginResponse>(NetworkMessageTypes.AuthLogin, new("mock-client", "MockTest123"), default);
     Check(client.IsSuccess && client.User?.Role == UserRole.Client, "Client login role");
-    var session = await Request<SessionResult<UsageSessionSummary>>(gateway, NetworkMessageTypes.SessionStart, new { });
+    var session = await gateway.SendAsync<object, SessionResult<UsageSessionSummary>>(NetworkMessageTypes.SessionStart, new { }, default);
     Check(session.IsSuccess && session.Value is not null, "Client session");
-    Check((await Request<ServiceItemSummary[]>(gateway, NetworkMessageTypes.ProductList, new { })).Length > 0, "Products");
+    Check((await gateway.SendAsync<object, ServiceItemSummary[]>(NetworkMessageTypes.ProductList, new { }, default)).Length > 0, "Products");
     var clientReport = await Request<SessionResult<ProcessReportResponse>>(gateway, NetworkMessageTypes.MachineProcessReport,
         new ProcessReportRequest(DateTimeOffset.UtcNow, [new(1234, "smoke-app.exe", "Client smoke")]));
     Check(clientReport.IsSuccess && clientReport.Value?.Violations.Single().ShouldTerminate == false, "Client process report and warning-only policy");
-    foreach (string adminType in new[] { NetworkMessageTypes.AdminCustomerList, NetworkMessageTypes.AdminHostLanInfo,
+    bool denied = false;
+    try { await gateway.SendAsync<object, JsonElement>(NetworkMessageTypes.AdminCustomerList, new { }, default); }
+    catch (InvalidOperationException) { denied = true; }
+    Check(denied, "Client denied Admin request");
+    foreach (string adminType in new[] { NetworkMessageTypes.AdminHostLanInfo,
         NetworkMessageTypes.AdminBlockPolicySave, NetworkMessageTypes.AdminStatisticsOverview })
     {
-        bool denied = false;
+        bool refused = false;
         try { await Request<JsonElement>(gateway, adminType, new { }); }
-        catch (InvalidOperationException) { denied = true; }
-        Check(denied, "Client denied Admin request: " + adminType);
+        catch (InvalidOperationException) { refused = true; }
+        Check(refused, "Client denied Admin request: " + adminType);
     }
     var ended = await Request<SessionResult<UsageSessionSummary>>(gateway, NetworkMessageTypes.SessionEnd,
         new EndUsageSessionRequest(session.Value!.SessionId, "Smoke hoàn tất"));

@@ -9,5 +9,6 @@
     <ProjectReference Include="..\..\src\NetCafeManager.Infrastructure\NetCafeManager.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\NetCafeManager.Shared\NetCafeManager.Shared.csproj" />
     <Compile Include="..\NetCafeManager.RegistrationSmoke\TestDoubles.cs" Link="TestDoubles.cs" />
+    <Content Include="..\NetCafeManager.DatabaseInitializationSmoke\Fixtures\*.sql" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

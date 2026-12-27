@@ -463,7 +463,7 @@ internal sealed partial class ClientController
                 SetStatus(automatic && background
                     ? "Đang tự kết nối lại với Server..."
                     : $"Đang kết nối lại với Server... lần thử " +
-                      $"{attempt + 1}/{retryDelays.Length}");
+                    $"{attempt + 1}/{retryDelays.Length}");
 
                 using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken);
@@ -531,7 +531,7 @@ internal sealed partial class ClientController
                 lastError is ProtocolVersionRejectedException
                     ? lastError.Message
                     : $"Không thể kết nối lại sau {retryDelays.Length} lần thử. " +
-                      "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
+                "Kiểm tra cấu hình, Server và mạng rồi thử lại.",
                 error: true);
         }
         catch (OperationCanceledException)
@@ -587,6 +587,7 @@ internal sealed partial class ClientController
         // Xóa dữ liệu hiển thị của phiên cũ.
         CloseSecurityDialogs();
         ClearSessionDisplay();
+
         _loginPage.PasswordInput.Clear();
 
         _machinePage.MachineStatusLabel.Text =
@@ -801,7 +802,7 @@ internal sealed partial class ClientController
             VerifiedMachine verified = await ConnectAndHandshakeAsync(timeout.Token);
             SetConnectionState(ConnectionState.Connected);
             ShowPage("login");
-            
+
             if (_client is { } connectedGateway)
             {
                 StartCommandPolling(connectedGateway);

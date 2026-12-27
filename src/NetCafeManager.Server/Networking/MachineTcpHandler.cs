@@ -144,7 +144,9 @@ public sealed class MachineTcpHandler
                 context.ProgramVersion);
         if (result.IsSuccess && result.Value is not null)
         {
-            context.SetVerifiedMachine(result.Value, result.Value.VerifiedAt);
+            context.SetVerifiedMachine(
+                result.Value,
+                result.Value.VerifiedAt);
         }
 
         return NetworkResponseFactory.Result(request, result);
@@ -373,8 +375,8 @@ public sealed class MachineTcpHandler
 
         _processMonitoring?.ClearMachineSnapshot(context.VerifiedMachine.ComputerId);
         return _heartbeats.MarkDisconnectedAsync(
-            context.VerifiedMachine,
-            cancellationToken);
+                context.VerifiedMachine,
+                cancellationToken);
     }
 
     private static NetworkMessage InvalidRequest(NetworkMessage request) =>

@@ -6,12 +6,11 @@ adapter owned by the Server layer; Infrastructure does not reference Server.
 
 ## Schema
 
-The `RegistrationChallenge` shape is stored in `dbo.REGISTRATION_OTP` and mapped by the
-`RegistrationOtp` entity. The current migration 007 creates the table with all of its
-columns. A table made by the first published migration 007 gets the missing columns from
-migration 008a (or from `009_registration_challenge_repository.sql`, if that ran first)
-and keeps its rows. Its old `Identifier` and `OtpHash` columns stay, but are no longer
-filled.
+Migration `009_registration_challenge_repository.sql` adds the `RegistrationChallenge`
+columns to `dbo.REGISTRATION_OTP` from migration 007. Existing rows stay. `Identifier`
+and `OtpHash` stay too: new rows write Username and OtpHashBase64 to them as well.
+A database made by the LAN package (server 1.x) has no `Identifier` and `OtpHash`;
+migration 008a adds them before 009 runs.
 
 `EmailVerified` is retained on `TAI_KHOAN`. Migration 009 adds it only if absent. It
 also adds persisted normalized identity columns and unique indexes so username/email

@@ -20,16 +20,16 @@ public sealed class SqlServerDatabaseInitializer : IDatabaseInitializer
         RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
 
     /// <summary>
-    /// Checksums of earlier published contents of a migration, with LF and with CRLF. What they
+    /// Checksums of other contents that were in use for a migration, with LF and with CRLF. What they
     /// lack is added by a later migration, so a database that has them can be upgraded.
     /// </summary>
     private static readonly Dictionary<string, string[]> ReplacedContents = new(StringComparer.OrdinalIgnoreCase)
     {
-        // The shape on the main branch on 2026-12-24, completed by migration 008a.
+        // The LAN package (server 1.x), completed by migration 008a.
         ["007_local_setup_registration_and_outbox.sql"] =
         [
-            "3FAF4EA9154D604BD8EB858F0210DF000CB5832ED62E79A11DE094233E000032",
-            "478F2D0D0A1F7339A43E64C9B1AA1BCA8C043276CDE22B9AEEB323F43E2D58BD"
+            "D39EE5C7A9CD1F5F43C4F7B1252563B039AC2582DFAC1DC3A8D6B44A2DC9E265",
+            "6774E8D0C2BF484223779F6E7CF62A4DDD57775ECDFB060D1C7D03B8A521334E"
         ]
     };
 
@@ -97,14 +97,14 @@ public sealed class SqlServerDatabaseInitializer : IDatabaseInitializer
             await connection.OpenAsync(cancellationToken);
 
             step = "AcquireMigrationLock";
-            await AcquireApplicationLockAsync(connection, LockResource, cancellationToken);
+            await AcquireApplicationLockAsync(
+                connection, LockResource, cancellationToken);
             try
             {
                 step = "InspectExistingSchema";
                 historyExistedBeforeInitialization = await TableExistsAsync(
                     connection, "dbo", "SCHEMA_MIGRATIONS", cancellationToken);
-                applicationSchemaExistedBeforeInitialization = await HasAnyApplicationTableAsync(
-                    connection, cancellationToken);
+                applicationSchemaExistedBeforeInitialization = await HasAnyApplicationTableAsync(connection, cancellationToken);
 
                 step = "CreateMigrationHistory";
                 await EnsureHistoryTableAsync(connection, cancellationToken);

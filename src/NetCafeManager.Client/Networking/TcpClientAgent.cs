@@ -1,10 +1,10 @@
+using NetCafeManager.Shared.Authentication;
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
 using NetCafeManager.Shared.Sessions;
 
@@ -135,9 +135,9 @@ internal sealed class TcpClientAgent : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-
         if (!await _requestLock.WaitAsync(_queueTimeout, cancellationToken).ConfigureAwait(false))
             throw new TimeoutException("Quá thời gian chờ gửi yêu cầu TCP.");
+
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);

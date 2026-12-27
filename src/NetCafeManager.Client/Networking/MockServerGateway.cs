@@ -15,13 +15,16 @@ using NetCafeManager.Shared.Updates;
 
 namespace NetCafeManager.Client.Networking;
 
+// One scenario per application process; one gateway per connection lifecycle.
+// No socket, SMTP, database or production configuration.
 internal sealed class MockScenario(string name)
 {
     internal string Name { get; } = name;
     internal byte[] Key { get; } = RandomNumberGenerator.GetBytes(32);
     internal string KeyBase64 => Convert.ToBase64String(Key);
     private int _faultUsed;
-    internal bool TakeFault(string scenario) => Name == scenario && Interlocked.CompareExchange(ref _faultUsed, 1, 0) == 0;
+    internal bool TakeFault(string scenario) => Name == scenario &&
+        Interlocked.CompareExchange(ref _faultUsed, 1, 0) == 0;
     internal static bool IsKnown(string name) => name is "normal" or "reject" or "inventory" or "timeout" or "lost" or "tls";
 }
 
@@ -100,10 +103,12 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
         catch { SetState(ConnectionState.Disconnected); throw; }
     }
 
-    public Task ConnectAsync(string serverIp, int port, CancellationToken cancellationToken = default, bool useTls = false, string? expectedCertificateSha256 = null) =>
+    public Task ConnectAsync(string serverIp, int port, CancellationToken cancellationToken = default,
+        bool useTls = false, string? expectedCertificateSha256 = null) =>
         ConnectAsync(new(serverIp, port, "MOCK-PC", useTls, expectedCertificateSha256), cancellationToken);
 
-    public async Task<TResponse> SendAsync<TRequest, TResponse>(string messageType, TRequest request, CancellationToken cancellationToken)
+    public async Task<TResponse> SendAsync<TRequest, TResponse>(string messageType, TRequest request,
+        CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         linked.Token.ThrowIfCancellationRequested();
@@ -118,21 +123,24 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
         {
             linked.Token.ThrowIfCancellationRequested();
             if (State != ConnectionState.Connected) throw new IOException("Mock Gateway mất kết nối.");
-            var input = JsonSerializer.SerializeToElement(request, JsonOptions);
-            var data = JsonSerializer.SerializeToElement(Dispatch(messageType, input), JsonOptions);
+            JsonElement input = JsonSerializer.SerializeToElement(request, JsonOptions);
+            object result = Dispatch(messageType, input);
+            JsonElement data = JsonSerializer.SerializeToElement(result, JsonOptions);
             if (typeof(TResponse) == typeof(JsonElement)) return (TResponse)(object)data;
             TResponse? value = data.Deserialize<TResponse>(JsonOptions);
-            return value is null ? throw new InvalidDataException("Phản hồi Mock không hợp lệ.") : value;
+            return value is null ? throw new InvalidDataException("Mock response không hợp lệ.") : value;
         }
     }
 
     public async Task<NetworkMessage> SendRequestAsync(NetworkMessage request, CancellationToken cancellationToken = default)
     {
-        var result = await SendAsync<JsonElement, JsonElement>(request.Type, request.Data, cancellationToken).ConfigureAwait(false);
-        return ResponseMetadata.WithResult(new NetworkMessage(Guid.NewGuid().ToString("N"), NetworkMessageTypes.CommandResult, _machine, request.Id, result), request.Type);
+        JsonElement result = await SendAsync<JsonElement, JsonElement>(request.Type, request.Data, cancellationToken).ConfigureAwait(false);
+        return ResponseMetadata.WithResult(new NetworkMessage(Guid.NewGuid().ToString("N"),
+            NetworkMessageTypes.CommandResult, _machine, request.Id, result), request.Type);
     }
 
-    private static T Read<T>(JsonElement data) where T : class => data.Deserialize<T>(JsonOptions) ?? throw new InvalidDataException("Yêu cầu Mock không hợp lệ.");
+    private static T Read<T>(JsonElement data) where T : class => data.Deserialize<T>(JsonOptions)
+        ?? throw new InvalidDataException("Mock request không hợp lệ.");
 
     private object Dispatch(string type, JsonElement data)
     {
@@ -156,19 +164,21 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                 var complete = Read<MachineHandshakeCompleteRequest>(data);
                 var challenge = _challenge; _challenge = null;
                 if (challenge is null || complete.ChallengeId != challenge.ChallengeId || challenge.ExpiresAt <= now ||
-                    !MachineHandshakeProof.VerifyBase64(scenario.Key, challenge, complete.ProofBase64)) throw new MachineHandshakeRejectedException();
+                    !MachineHandshakeProof.VerifyBase64(scenario.Key, challenge, complete.ProofBase64))
+                    throw new MachineHandshakeRejectedException();
                 _verified = true; _machine = challenge.MachineName;
-                return SessionResult<VerifiedMachine>.Success(new(1, _machine, now, now.AddHours(1)), "Mock: xác thực máy thành công.");
+                return SessionResult<VerifiedMachine>.Success(new(1, _machine, now, now.AddHours(1)), "Mock xác thực máy thành công.");
             case NetworkMessageTypes.AuthForgotPassword:
             case NetworkMessageTypes.AuthVerifyOtp:
             case NetworkMessageTypes.AuthResetPassword:
-                return PasswordResetResponse.Failure("MOCK_UNSUPPORTED", "Mock không gửi email hoặc đặt lại mật khẩu thật. Hãy kiểm thử bằng TCP demo.");
+                return PasswordResetResponse.Failure("MOCK_UNSUPPORTED", "Mock không gửi email hoặc đặt lại mật khẩu thật. Kiểm thử chức năng này bằng TCP demo.");
         }
         if (!_verified) throw new InvalidOperationException("Mock: máy chưa xác thực.");
         switch (type)
         {
             case NetworkMessageTypes.MachineRemoteCommandPoll:
-                return SessionResult<RemoteCommandPollResponse>.Success(new(null, _computerStatus, _maintenanceReason), "Mock: không phát lệnh hệ điều hành.");
+                return SessionResult<RemoteCommandPollResponse>.Success(
+                new(null, _computerStatus, _maintenanceReason), "Mock: không có lệnh đang chờ.");
             case NetworkMessageTypes.MachineHeartbeat:
                 return HeartbeatAck(now);
             case NetworkMessageTypes.MachineProcessReport:
@@ -184,7 +194,7 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
             case NetworkMessageTypes.AuthLogout:
                 EndCurrentSession(now, "Mock đăng xuất");
                 _role = null; _loggedInAt = null;
-                return new { isSuccess = true, message = "Mock: đã đăng xuất." };
+                return new { isSuccess = true, message = "Mock đăng xuất" };
         }
         if (_role is null) throw new InvalidOperationException("Mock: chưa đăng nhập.");
         if (_role == UserRole.Client)
@@ -196,16 +206,15 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                         return SessionResult<UsageSessionSummary>.Failure("MOCK_MACHINE_UNAVAILABLE", "Mock: máy trạm chưa sẵn sàng.");
                     _session ??= new(_nextSessionId++, 1, _machine, CustomerId, "mock-client", now, null, 10000m, 0m, 100000m, UsageSessionStatuses.InUse, null);
                     _computerStatus = ComputerStatuses.InUse;
-                    return SessionResult<UsageSessionSummary>.Success(_session, "Mock: phiên sử dụng.");
+                    return SessionResult<UsageSessionSummary>.Success(_session, "Mock phiên sử dụng");
                 case NetworkMessageTypes.SessionGetActive:
-                    return _session is null ? SessionResult<UsageSessionSummary>.Failure("MOCK_SESSION", "Không có phiên.") : SessionResult<UsageSessionSummary>.Success(_session, "Mock: phiên sử dụng.");
+                    return _session is null ? SessionResult<UsageSessionSummary>.Failure("MOCK_SESSION", "Không có phiên") : SessionResult<UsageSessionSummary>.Success(_session, "Mock phiên sử dụng");
                 case NetworkMessageTypes.SessionEnd:
-                    if (_session is null) return SessionResult<UsageSessionSummary>.Failure("MOCK_SESSION", "Không có phiên.");
+                    if (_session is null) return SessionResult<UsageSessionSummary>.Failure("MOCK_SESSION", "Không có phiên");
                     var ended = EndCurrentSession(now, Read<EndUsageSessionRequest>(data).Reason ?? "Mock kết thúc phiên")!;
-                    return SessionResult<UsageSessionSummary>.Success(ended, "Mock: đã kết thúc phiên.");
+                    return SessionResult<UsageSessionSummary>.Success(ended, "Mock kết thúc phiên");
                 case NetworkMessageTypes.ProductList: return Products();
-                case NetworkMessageTypes.ProductPurchase:
-                    return InventoryResult<ProductPurchaseReceipt>.Failure("MOCK_READ_ONLY", "Mock chỉ đọc dữ liệu mẫu, không mua hàng.");
+                case NetworkMessageTypes.ProductPurchase: return InventoryResult<ProductPurchaseReceipt>.Failure("MOCK_READ_ONLY", "Mock chỉ đọc dữ liệu mẫu, không mua hàng.");
             }
         }
         if (_role == UserRole.Administrator)
@@ -241,8 +250,7 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                 case NetworkMessageTypes.AdminRemoteCommandHistory:
                     return _commands.Where(x => x.ComputerId == Read<RemoteCommandHistoryRequest>(data).ComputerId).OrderByDescending(x => x.SentAt).ToArray();
                 case NetworkMessageTypes.AdminWakeOnLan: return SimulateWakeOnLan(Read<WakeOnLanRequest>(data), now);
-                case NetworkMessageTypes.AdminHostLanInfo:
-                    return new HostLanInfoSummary("MOCK-HOST", "0.0.0.0", 5050, new[] { "192.0.2.10" }, false, null, 10000m, now);
+                case NetworkMessageTypes.AdminHostLanInfo: return new HostLanInfoSummary("MOCK-HOST", "0.0.0.0", 5050, new[] { "192.0.2.10" }, false, null, 10000m, now);
                 case NetworkMessageTypes.AdminProcessSnapshotList: return ProcessSnapshots(Read<AdminProcessSnapshotRequest>(data).ComputerId);
                 case NetworkMessageTypes.AdminBlockPolicyList: return _policies.OrderBy(x => x.Id).ToArray();
                 case NetworkMessageTypes.AdminBlockPolicySave: return SavePolicy(Read<SaveBlockPolicyRequest>(data), now);
@@ -260,8 +268,7 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                         new ServerActivity("Mock", now, 1, 1, 0, 0, 0, 5), new BackupStatus(false, null, 24, 14, false, null, null, []));
                 case NetworkMessageTypes.AdminBackupNow:
                     return AdminResult<BackupStatus>.Failure("MOCK_READ_ONLY", "Mock: không có CSDL thật để sao lưu.");
-                case NetworkMessageTypes.AdminUpdateOverview:
-                    return new UpdateOverview(null, [], [new(1, _machine, MachineDeviceTypes.Client, "Mock", true, CanUpdate: false)]);
+                case NetworkMessageTypes.AdminUpdateOverview: return new UpdateOverview(null, [], [new(1, _machine, MachineDeviceTypes.Client, "Mock", true, CanUpdate: false)]);
                 case NetworkMessageTypes.AdminUpdateStart:
                     return AdminResult<IReadOnlyList<string>>.Failure("MOCK_READ_ONLY", "Mock: không có máy thật để cập nhật.");
                 case NetworkMessageTypes.AdminUpdateCancel:
@@ -441,8 +448,13 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
     private UsageSessionSummary? EndCurrentSession(DateTimeOffset now, string reason)
     {
         if (_session is not { } active) return null;
-        var ended = active with { EndedAt = now, Status = UsageSessionStatuses.Ended, EndReason = reason,
-            UsageCost = decimal.Round((decimal)Math.Max(0, (now - active.StartedAt).TotalHours) * active.HourlyRate, 2) };
+        var ended = active with
+        {
+            EndedAt = now,
+            Status = UsageSessionStatuses.Ended,
+            EndReason = reason,
+            UsageCost = decimal.Round((decimal)Math.Max(0, (now - active.StartedAt).TotalHours) * active.HourlyRate, 2)
+        };
         _endedSessions.Add(ended);
         _session = null;
         if (_computerStatus == ComputerStatuses.InUse) _computerStatus = ComputerStatuses.Available;
@@ -450,7 +462,7 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
     }
 
     private static InvoiceSummary SampleInvoice(DateTimeOffset now) => new(1, 1, 10000m, 5000m, 0m, 15000m, now, InvoiceStatuses.Paid);
-    private static ServiceItemSummary[] Products() => [new(1, "Nước mẫu", ServiceItemTypes.Product, "Chai", 5000m, 20, 30, InventoryStates.Normal)];
+    private static ServiceItemSummary[] Products() => new[] { new ServiceItemSummary(1, "Nước mẫu", ServiceItemTypes.Product, "Chai", 5000m, 20, 30, InventoryStates.Normal) };
     private SessionBalanceStatus? Balance() => _session is null ? null : new(true, false, false, _session.RemainingBalance, TimeSpan.FromHours(10), "Số dư mô phỏng", BalanceWarningLevels.None);
     private MachineHeartbeatAck HeartbeatAck(DateTimeOffset now) => new(1, now, (int)HeartbeatDefaults.Interval.TotalSeconds, Balance(), null, _computerStatus, _maintenanceReason);
 
@@ -486,8 +498,8 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                 }
                 if (ack.BalanceStatus is { } balance) BalanceStatusChanged?.Invoke(this, balance);
                 HeartbeatReceived?.Invoke(this, ack);
-                PushReceived?.Invoke(this, new(new NetworkMessage(Guid.NewGuid().ToString("N"), "MOCK_NOTICE", _machine, null,
-                    JsonSerializer.SerializeToElement(new { message = "Mock heartbeat" }))));
+                // Harmless demo event only; never deliver lock/logout or OS commands.
+                PushReceived?.Invoke(this, new(new NetworkMessage(Guid.NewGuid().ToString("N"), "MOCK_NOTICE", _machine, null, JsonSerializer.SerializeToElement(new { message = "Mock heartbeat" }))));
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

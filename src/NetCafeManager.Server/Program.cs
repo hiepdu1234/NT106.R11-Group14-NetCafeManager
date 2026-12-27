@@ -1,31 +1,31 @@
-using System.Globalization;
-using System.Net;
-using System.Security.Authentication;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using NetCafeManager.Infrastructure.Database;
 using NetCafeManager.Infrastructure.Security;
-using NetCafeManager.Server.Administration;
+using System.Globalization;
+using System.Net;
 using NetCafeManager.Server.Authentication;
+using NetCafeManager.Server.Machines;
+using NetCafeManager.Server.Networking;
+using NetCafeManager.Server.Sessions;
+using NetCafeManager.Server.Inventory;
+using NetCafeManager.Server.Billing;
+using NetCafeManager.Server.Customers;
+using NetCafeManager.Server.Invoices;
+using NetCafeManager.Server.Administration;
 using NetCafeManager.Server.Authentication.Registration;
 using NetCafeManager.Server.Authentication.TwoFactor;
 using NetCafeManager.Server.Authorization;
-using NetCafeManager.Server.Billing;
-using NetCafeManager.Server.Customers;
-using NetCafeManager.Server.Inventory;
-using NetCafeManager.Server.Invoices;
 using NetCafeManager.Server.Logging;
-using NetCafeManager.Server.Machines;
 using NetCafeManager.Server.Monitoring;
-using NetCafeManager.Server.Networking;
 using NetCafeManager.Server.Operations;
-using NetCafeManager.Server.Sessions;
 using NetCafeManager.Server.Statistics;
 using NetCafeManager.Server.Sync;
 using NetCafeManager.Server.Updates;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace NetCafeManager.Server;
 
@@ -130,7 +130,9 @@ internal static class Program
         string? updateDirectory,
         LogFile? logFile)
     {
-        using var cancellationTokenSource = new CancellationTokenSource();
+        using var cancellationTokenSource =
+            new CancellationTokenSource();
+
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
@@ -174,8 +176,7 @@ internal static class Program
                 ? new SqlServerRegistrationRepository(connectionString)
                 : null;
         ServerAuthenticationHost authenticationHost =
-            ServerAuthenticationHost.CreateForSqlServer(
-                authenticationConfiguration,
+            ServerAuthenticationHost.CreateForSqlServer(authenticationConfiguration,
                 registrationRepository);
         AuthenticationServices authentication = authenticationHost.Services;
 
@@ -350,6 +351,7 @@ internal static class Program
             ("version", ProtocolVersions.OfProgram(typeof(Program).Assembly)),
             ("tls", serverCertificate is null ? "none" : TlsPolicy.Describe(tlsProtocols)),
             ("process", Environment.ProcessId));
+
         Console.WriteLine(serverCertificate is null
             ? "Chế độ loopback không TLS."
             : $"TLS đã bật cho kết nối TCP ({TlsPolicy.Describe(tlsProtocols)}).");
@@ -374,8 +376,7 @@ internal static class Program
             health.RunAsync(cancellationTokenSource.Token));
         try
         {
-            await server.StartAsync(
-                cancellationTokenSource.Token,
+            await server.StartAsync(cancellationTokenSource.Token,
                 async token =>
                 {
                     int ended = await usageSessions.EndInterruptedAsync(token);
@@ -452,10 +453,10 @@ internal static class Program
         }
 
         if (!decimal.TryParse(
-                raw,
-                NumberStyles.Number,
-                CultureInfo.InvariantCulture,
-                out decimal value) || value <= 0)
+            raw,
+            NumberStyles.Number,
+            CultureInfo.InvariantCulture,
+            out decimal value) || value <= 0)
         {
             throw new InvalidOperationException(
                 $"{variableName} phải là số dương theo định dạng invariant.");

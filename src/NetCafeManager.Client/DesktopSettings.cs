@@ -27,8 +27,8 @@ internal sealed record DesktopSettings(
         !string.IsNullOrWhiteSpace(customDirectory)
             ? Path.GetFullPath(customDirectory.Trim())
             : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "NetCafeManager");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "NetCafeManager");
 
     private static string SettingsPath => Path.Combine(
         SettingsDirectory,

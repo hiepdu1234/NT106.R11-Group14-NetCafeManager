@@ -1,5 +1,6 @@
 /*
-  Migration 007: local setup/registration schema and durable cloud-sync outbox.
+  Migration 007: local setup, registration OTP challenges, machine enrollment
+  credentials, and durable cloud-sync outbox.
   SQL Server remains the source of truth. No demo or administrator rows are inserted.
 */
 SET NOCOUNT ON;
@@ -41,21 +42,24 @@ BEGIN TRY
         CREATE TABLE dbo.REGISTRATION_OTP
         (
             Id UNIQUEIDENTIFIER NOT NULL,
-            Identifier NVARCHAR(255) NOT NULL,
+            FullName NVARCHAR(100) NOT NULL,
+            Username NVARCHAR(50) NOT NULL,
             Email NVARCHAR(255) NOT NULL,
-            OtpHash VARCHAR(128) NOT NULL,
-            ExpiresAtUtc DATETIME2(7) NOT NULL,
-            FailedAttempts INT NOT NULL CONSTRAINT DF_REGISTRATION_OTP_FailedAttempts DEFAULT (0),
-            ResendAvailableAtUtc DATETIME2(7) NOT NULL,
-            IsUsed BIT NOT NULL CONSTRAINT DF_REGISTRATION_OTP_IsUsed DEFAULT (0),
+            OtpHashBase64 VARCHAR(64) NOT NULL,
             CreatedAtUtc DATETIME2(7) NOT NULL,
+            ExpiresAtUtc DATETIME2(7) NOT NULL,
+            ResendAvailableAtUtc DATETIME2(7) NOT NULL,
+            FailedAttempts INT NOT NULL CONSTRAINT DF_REGISTRATION_OTP_FailedAttempts DEFAULT (0),
+            IsDelivered BIT NOT NULL CONSTRAINT DF_REGISTRATION_OTP_IsDelivered DEFAULT (0),
+            IsUsed BIT NOT NULL CONSTRAINT DF_REGISTRATION_OTP_IsUsed DEFAULT (0),
+            VerificationTokenHashBase64 VARCHAR(64) NULL,
             CONSTRAINT PK_REGISTRATION_OTP PRIMARY KEY (Id),
             CONSTRAINT CK_REGISTRATION_OTP_FailedAttempts CHECK (FailedAttempts >= 0)
         );
-        CREATE INDEX IX_REGISTRATION_OTP_Identifier_Active
-            ON dbo.REGISTRATION_OTP (Identifier, CreatedAtUtc DESC)
-            INCLUDE (Email, OtpHash, ExpiresAtUtc, FailedAttempts, ResendAvailableAtUtc)
-            WHERE IsUsed = 0;
+        CREATE INDEX IX_REGISTRATION_OTP_Username_CreatedAtUtc
+            ON dbo.REGISTRATION_OTP (Username, CreatedAtUtc DESC);
+        CREATE INDEX IX_REGISTRATION_OTP_Email_CreatedAtUtc
+            ON dbo.REGISTRATION_OTP (Email, CreatedAtUtc DESC);
         CREATE INDEX IX_REGISTRATION_OTP_ExpiresAtUtc
             ON dbo.REGISTRATION_OTP (ExpiresAtUtc);
     END;
@@ -72,6 +76,12 @@ BEGIN TRY
         ALTER TABLE dbo.MAY_TINH ADD UpdatedAtUtc DATETIME2(7) NULL;
     IF COL_LENGTH(N'dbo.MAY_TINH', N'CloudSyncedAtUtc') IS NULL
         ALTER TABLE dbo.MAY_TINH ADD CloudSyncedAtUtc DATETIME2(7) NULL;
+    IF COL_LENGTH(N'dbo.MAY_TINH', N'ProtectedKeyBase64') IS NULL
+        ALTER TABLE dbo.MAY_TINH ADD ProtectedKeyBase64 VARCHAR(256) NULL;
+    IF COL_LENGTH(N'dbo.MAY_TINH', N'KeyVersion') IS NULL
+        ALTER TABLE dbo.MAY_TINH ADD KeyVersion INT NOT NULL CONSTRAINT DF_MAY_TINH_KeyVersion DEFAULT (1) WITH VALUES;
+    IF COL_LENGTH(N'dbo.MAY_TINH', N'KeyRevokedAtUtc') IS NULL
+        ALTER TABLE dbo.MAY_TINH ADD KeyRevokedAtUtc DATETIME2(7) NULL;
 
     IF NOT EXISTS
     (
@@ -86,6 +96,43 @@ BEGIN TRY
             CHECK (ConnectionStatus IN
                 (N''ChuaXacDinh'', N''BinhThuong'', N''ChoHeartbeat'', N''MatKetNoi''));
         ');
+    END;
+
+    IF NOT EXISTS
+    (
+        SELECT 1 FROM sys.check_constraints
+        WHERE name = N'CK_MAY_TINH_KeyVersion'
+          AND parent_object_id = OBJECT_ID(N'dbo.MAY_TINH')
+    )
+    BEGIN
+        EXEC(N'
+            ALTER TABLE dbo.MAY_TINH
+            ADD CONSTRAINT CK_MAY_TINH_KeyVersion
+            CHECK (KeyVersion >= 1);
+        ');
+    END;
+
+    IF OBJECT_ID(N'dbo.MACHINE_ENROLLMENT_TOKENS', N'U') IS NULL
+    BEGIN
+        CREATE TABLE dbo.MACHINE_ENROLLMENT_TOKENS
+        (
+            Id UNIQUEIDENTIFIER NOT NULL,
+            ComputerName NVARCHAR(50) NOT NULL,
+            TokenHashBase64 VARCHAR(64) NOT NULL,
+            CreatedByAccountId UNIQUEIDENTIFIER NOT NULL,
+            CreatedAtUtc DATETIME2(7) NOT NULL,
+            ExpiresAtUtc DATETIME2(7) NOT NULL,
+            ConsumedAtUtc DATETIME2(7) NULL,
+            RevokedAtUtc DATETIME2(7) NULL,
+            ComputerId INT NULL,
+            CONSTRAINT PK_MACHINE_ENROLLMENT_TOKENS PRIMARY KEY (Id),
+            CONSTRAINT FK_MACHINE_ENROLLMENT_TOKENS_Creator FOREIGN KEY (CreatedByAccountId)
+                REFERENCES dbo.TAI_KHOAN (MaTK),
+            CONSTRAINT FK_MACHINE_ENROLLMENT_TOKENS_Computer FOREIGN KEY (ComputerId)
+                REFERENCES dbo.MAY_TINH (MaMay)
+        );
+        CREATE INDEX IX_MACHINE_ENROLLMENT_TOKENS_ComputerName
+            ON dbo.MACHINE_ENROLLMENT_TOKENS (ComputerName, CreatedAtUtc DESC);
     END;
 
     IF OBJECT_ID(N'dbo.SYNC_OUTBOX', N'U') IS NULL

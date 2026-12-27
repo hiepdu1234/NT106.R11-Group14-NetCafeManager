@@ -373,7 +373,6 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
             RemoteCommandTypes.RestartComputer;
         bool succeeded = request.Succeeded && (!requiresNoSession || !activeSession);
         bool computerMutated = false;
-
         if (succeeded)
         {
             string previousStatus = command.Computer.Status;
@@ -395,8 +394,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
                     });
                 }
             }
-            else if (command.CommandType == RemoteCommandTypes.UnlockComputer &&
-                     command.Computer.Status == ComputerStatuses.Locked)
+            else if (command.CommandType == RemoteCommandTypes.UnlockComputer && command.Computer.Status == ComputerStatuses.Locked)
             {
                 command.Computer.Status = ComputerStatuses.Available;
                 command.Computer.MaintenanceReason = null;
@@ -412,7 +410,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
                 });
             }
             else if (command.CommandType == RemoteCommandTypes.LogoutComputer &&
-                     command.Computer.Status == ComputerStatuses.InUse)
+                 command.Computer.Status == ComputerStatuses.InUse)
             {
                 command.Computer.Status = ComputerStatuses.Available;
                 computerMutated = true;

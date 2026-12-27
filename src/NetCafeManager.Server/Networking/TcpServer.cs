@@ -1,11 +1,10 @@
-
+using NetCafeManager.Server.Authentication.TwoFactor;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using NetCafeManager.Server.Authentication;
-using NetCafeManager.Server.Authentication.TwoFactor;
 using NetCafeManager.Server.Authorization;
 using NetCafeManager.Server.Logging;
 using NetCafeManager.Server.Operations;
@@ -147,7 +146,9 @@ internal sealed class TcpServer
                 string address;
                 try
                 {
-                    client = await _listener.AcceptTcpClientAsync(cancellationToken);
+                    client =
+                    await _listener.AcceptTcpClientAsync(
+                        cancellationToken);
                     address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString()
                         ?? string.Empty;
                 }
@@ -357,9 +358,9 @@ internal sealed class TcpServer
                                 "RESPONSE_TOO_LARGE",
                                 "Danh sách quá dài để gửi trong một lần.");
                             await FrameProtocol.SendAsync(
-                                stream,
-                                response,
-                                connectionCancellation.Token);
+                            stream,
+                            response,
+                            connectionCancellation.Token);
                         }
 
                         connection.ResponseSent();
@@ -449,8 +450,8 @@ internal sealed class TcpServer
                         await _connections.ReleaseAsync(
                             connection,
                             () => _machineHandler.MarkDisconnectedAsync(
-                                context,
-                                machineCleanupTimeout.Token),
+                            context,
+                            machineCleanupTimeout.Token),
                             machineCleanupTimeout.Token);
                     }
                 }

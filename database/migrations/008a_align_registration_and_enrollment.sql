@@ -1,8 +1,9 @@
 /*
-  Migration 008a: brings a database made by the first published migration 007 to the shape of
-  the current one, which has the registration fields, machine keys and enrollment tokens.
-  A database made by the current migration 007 already has all of it and is not changed.
-  Runs before 009, which needs MACHINE_ENROLLMENT_TOKENS. No row is deleted.
+  Migration 008a: machine keys and machine enrollment tokens, which 009 (machine type) needs.
+  It also brings a database made by the LAN package (server 1.x), whose migration 007 made
+  REGISTRATION_OTP without Identifier and OtpHash, to the shape of migration 007. Both columns
+  get an empty default there, so that server 1.x can still use the database after a rollback.
+  No row is deleted.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -12,29 +13,26 @@ SET ANSI_NULLS ON;
 BEGIN TRY
     BEGIN TRANSACTION;
 
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'FullName') IS NULL
-        ALTER TABLE dbo.REGISTRATION_OTP ADD FullName NVARCHAR(100) NOT NULL
-            CONSTRAINT DF_REGISTRATION_OTP_FullName DEFAULT (N'') WITH VALUES;
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'Username') IS NULL
-        ALTER TABLE dbo.REGISTRATION_OTP ADD Username NVARCHAR(50) NOT NULL
-            CONSTRAINT DF_REGISTRATION_OTP_Username DEFAULT (N'') WITH VALUES;
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'IsDelivered') IS NULL
-        ALTER TABLE dbo.REGISTRATION_OTP ADD IsDelivered BIT NOT NULL
-            CONSTRAINT DF_REGISTRATION_OTP_IsDelivered DEFAULT (0) WITH VALUES;
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'OtpHashBase64') IS NULL
-        ALTER TABLE dbo.REGISTRATION_OTP ADD OtpHashBase64 VARCHAR(128) NOT NULL
-            CONSTRAINT DF_REGISTRATION_OTP_OtpHashBase64 DEFAULT ('') WITH VALUES;
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'VerificationTokenHashBase64') IS NULL
-        ALTER TABLE dbo.REGISTRATION_OTP ADD VerificationTokenHashBase64 VARCHAR(128) NULL;
-
-    /* The two columns below were replaced by Username and OtpHashBase64. They stay with their
-       old rows, but the server no longer fills them. */
-    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'Identifier') IS NOT NULL
+    IF COL_LENGTH(N'dbo.REGISTRATION_OTP', N'Identifier') IS NULL
     BEGIN
-        DROP INDEX IF EXISTS IX_REGISTRATION_OTP_Identifier_Active ON dbo.REGISTRATION_OTP;
+        ALTER TABLE dbo.REGISTRATION_OTP ADD
+            Identifier NVARCHAR(255) NOT NULL
+                CONSTRAINT DF_REGISTRATION_OTP_Identifier DEFAULT (N'') WITH VALUES,
+            OtpHash VARCHAR(128) NOT NULL
+                CONSTRAINT DF_REGISTRATION_OTP_OtpHash DEFAULT ('') WITH VALUES;
+
+        /* Migration 009 makes these two again, with the columns that its queries read. */
+        DROP INDEX IF EXISTS IX_REGISTRATION_OTP_Username_CreatedAtUtc ON dbo.REGISTRATION_OTP;
+        DROP INDEX IF EXISTS IX_REGISTRATION_OTP_Email_CreatedAtUtc ON dbo.REGISTRATION_OTP;
+
         EXEC (N'
-            ALTER TABLE dbo.REGISTRATION_OTP ALTER COLUMN Identifier NVARCHAR(255) NULL;
-            ALTER TABLE dbo.REGISTRATION_OTP ALTER COLUMN OtpHash VARCHAR(128) NULL;');
+            UPDATE dbo.REGISTRATION_OTP SET Identifier = Username, OtpHash = OtpHashBase64;
+            ALTER TABLE dbo.REGISTRATION_OTP ALTER COLUMN OtpHashBase64 VARCHAR(128) NOT NULL;
+            ALTER TABLE dbo.REGISTRATION_OTP ALTER COLUMN VerificationTokenHashBase64 VARCHAR(128) NULL;
+            CREATE INDEX IX_REGISTRATION_OTP_Identifier_Active
+                ON dbo.REGISTRATION_OTP (Identifier, CreatedAtUtc DESC)
+                INCLUDE (Email, OtpHash, ExpiresAtUtc, FailedAttempts, ResendAvailableAtUtc)
+                WHERE IsUsed = 0;');
     END;
 
     IF COL_LENGTH(N'dbo.MAY_TINH', N'ProtectedKeyBase64') IS NULL

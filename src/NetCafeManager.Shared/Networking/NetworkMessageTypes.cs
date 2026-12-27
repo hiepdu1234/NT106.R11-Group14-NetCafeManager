@@ -7,14 +7,16 @@ public static class NetworkMessageTypes
     public const string MachineHandshakeBegin = "MACHINE_HANDSHAKE_BEGIN";
     public const string MachineHandshakeComplete = "MACHINE_HANDSHAKE_COMPLETE";
     public const string MachineHeartbeat = "MACHINE_HEARTBEAT";
+
     public const string MachineEnrollComplete = "MACHINE_ENROLL_COMPLETE";
 
     public const string SetupGetStatus = "SETUP_GET_STATUS";
     public const string SetupInitializeFirstAdmin = "SETUP_INITIALIZE_FIRST_ADMIN";
 
     public const string MachineRemoteCommandPoll =
-        "MACHINE_REMOTE_COMMAND_POLL";
+    "MACHINE_REMOTE_COMMAND_POLL";
     public const string MachineRemoteCommandResult = "MACHINE_REMOTE_COMMAND_RESULT";
+
     public const string MachineProcessReport = "MACHINE_PROCESS_REPORT";
     public const string MachineUpdateCheck = "MACHINE_UPDATE_CHECK";
     public const string MachineUpdateDownload = "MACHINE_UPDATE_DOWNLOAD";

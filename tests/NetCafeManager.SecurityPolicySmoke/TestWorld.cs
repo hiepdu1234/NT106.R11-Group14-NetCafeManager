@@ -55,7 +55,7 @@ internal sealed class World(string connection)
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!);
 
-    /// <summary>A database as migrations 001 to 008 left it, already in use.</summary>
+    /// <summary>A database as migrations 001 to 008 of the LAN package left it, already in use.</summary>
     internal async Task CreateOldDatabaseAsync(string adminPassword, string customerPassword)
     {
         string source = Path.Combine(AppContext.BaseDirectory, "DatabaseMigrations");
@@ -66,6 +66,9 @@ internal sealed class World(string connection)
             // 008a came after 011, so that database did not have it.
             foreach (string file in Directory.GetFiles(source, "*.sql").Where(file => string.CompareOrdinal(Path.GetFileName(file), "008a") < 0))
                 File.Copy(file, Path.Combine(old, Path.GetFileName(file)));
+            // The LAN package had its own migration 007, with the machine keys.
+            foreach (string file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Fixtures"), "*.sql"))
+                File.Copy(file, Path.Combine(old, Path.GetFileName(file)), overwrite: true);
             DatabaseInitializationResult result = await new SqlServerDatabaseInitializer().InitializeAsync(
                 new DatabaseSetupOptions(connection, old), CancellationToken.None);
             if (!result.IsSuccess || result.AppliedMigrations.Count != 8)

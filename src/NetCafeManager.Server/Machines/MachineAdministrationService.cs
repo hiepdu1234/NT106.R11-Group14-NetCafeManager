@@ -3,8 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
 using NetCafeManager.Server.Authorization;
-using NetCafeManager.Server.Persistence;
 using NetCafeManager.Server.Billing;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Server.Sync;
 using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Authentication;
@@ -94,9 +94,9 @@ public sealed class MachineAdministrationService
                 machine.DeviceType,
                 HasProvisionedKey = machine.ProtectedKeyBase64 != null,
                 IsKeyRevoked = machine.KeyRevokedAtUtc != null,
-                ActiveSession = machine.UsageSessions
-                    .Where(session => session.EndedAtUtc == null &&
-                                      session.Status != UsageSessionStatuses.Ended)
+                ActiveSession = machine.UsageSessions.Where(session =>
+                    session.EndedAtUtc == null &&
+                    session.Status != UsageSessionStatuses.Ended)
                     .OrderByDescending(session => session.StartedAtUtc)
                     .Select(session => new
                     {
@@ -274,16 +274,16 @@ public sealed class MachineAdministrationService
 
     private static MachineAdminSummary ToSummary(Computer machine) =>
         new(
-            machine.Id,
-            machine.Name,
-            machine.IpAddress,
-            machine.MacAddress,
-            machine.Status,
-            machine.LastHeartbeatAtUtc == null
-                ? null
-                : new DateTimeOffset(machine.LastHeartbeatAtUtc.Value, TimeSpan.Zero),
-            machine.MaintenanceReason,
-            false,
+                machine.Id,
+                machine.Name,
+                machine.IpAddress,
+                machine.MacAddress,
+                machine.Status,
+                machine.LastHeartbeatAtUtc == null
+                    ? null
+                    : new DateTimeOffset(machine.LastHeartbeatAtUtc.Value, TimeSpan.Zero),
+                machine.MaintenanceReason,
+                false,
             machine.ConnectionStatus,
             machine.StatusVersion,
             machine.UpdatedAtUtc == null

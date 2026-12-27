@@ -1,9 +1,8 @@
-
-using System.Text.Json;
 using NetCafeManager.Server.Administration;
 using NetCafeManager.Server.Authorization;
 using NetCafeManager.Server.Logging;
 using NetCafeManager.Server.Machines;
+using System.Text.Json;
 using NetCafeManager.Server.Networking;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Networking;
@@ -21,8 +20,7 @@ public sealed class AuthTcpHandler
     private readonly AuthenticationService _authentication;
     private readonly AdministrativeAuditService? _audit;
 
-    public AuthTcpHandler(
-        AuthenticationService authentication,
+    public AuthTcpHandler(AuthenticationService authentication,
         AdministrativeAuditService? audit = null)
     {
         _authentication = authentication
@@ -57,7 +55,7 @@ public sealed class AuthTcpHandler
     {
         await AbandonPendingLoginAsync(context);
         bool revoked = context.SessionToken is not null &&
-                       _authentication.Logout(context.SessionToken);
+                           _authentication.Logout(context.SessionToken);
         context.ClearAuthentication();
         return NetworkResponseFactory.Result(request, new
         {
@@ -332,8 +330,7 @@ public sealed class AuthTcpHandler
             account,
             NetworkMessageTypes.AuthLogin,
             machine,
-            address,
-            result.IsSuccess,
+            address, result.IsSuccess,
             description + BlockedNote(outcome.NowBlocked));
     }
 
@@ -402,4 +399,3 @@ public sealed class AuthTcpHandler
             "Dữ liệu đăng nhập không hợp lệ.");
     }
 }
-

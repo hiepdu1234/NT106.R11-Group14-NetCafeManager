@@ -8,8 +8,7 @@ public static class NetworkLogMetadata
     private static readonly HashSet<string> KnownTypes = new[] { typeof(NetworkMessageTypes), typeof(Authentication.RegistrationMessageTypes) }
         .SelectMany(t => t.GetFields(BindingFlags.Public | BindingFlags.Static))
         .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-        .Select(f => (string)f.GetRawConstantValue()!)
-        .ToHashSet(StringComparer.Ordinal);
+        .Select(f => (string)f.GetRawConstantValue()!).ToHashSet(StringComparer.Ordinal);
 
     public static string SafeType(string type) => KnownTypes.Contains(type) ? type : "UNKNOWN";
 

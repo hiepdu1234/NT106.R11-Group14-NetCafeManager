@@ -1,4 +1,3 @@
-using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
@@ -7,6 +6,7 @@ using NetCafeManager.Server.Logging;
 using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Administration;
 using NetCafeManager.Shared.Authentication;
+using System.Data.Common;
 
 namespace NetCafeManager.Server.Administration;
 
@@ -124,4 +124,3 @@ public sealed class AdministrativeAuditService
     private static string Limit(string value, int maximumLength) =>
         value.Length <= maximumLength ? value : value[..maximumLength];
 }
-
