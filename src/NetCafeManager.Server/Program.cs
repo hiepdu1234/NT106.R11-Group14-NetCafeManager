@@ -1,3 +1,4 @@
+using NetCafeManager.Infrastructure.Database;
 using System.Globalization;
 using System.Net;
 using NetCafeManager.Server.Authentication;
@@ -40,6 +41,19 @@ internal static class Program
         };
 
         string connectionString = authenticationConfiguration.ConnectionString;
+        var databaseInitializer = new SqlServerDatabaseInitializer();
+        DatabaseInitializationResult databaseResult =
+            await databaseInitializer.InitializeAsync(
+                new DatabaseSetupOptions(connectionString),
+                cancellationTokenSource.Token);
+        if (!databaseResult.IsSuccess)
+        {
+            throw new InvalidOperationException(
+                $"Database initialization failed at {databaseResult.CurrentStep} " +
+                $"[{databaseResult.ErrorCode}]: {databaseResult.Message}");
+        }
+        Console.WriteLine(databaseResult.Message);
+
         decimal hourlyRate = ReadPositiveDecimal(
             "NETCAFE_HOURLY_RATE");
 

@@ -16,8 +16,7 @@ on:
       - src/NetCafeManager.Shared/Networking/**
       - src/NetCafeManager.Shared/Sessions/**
       - tests/NetCafeManager.NetworkIntegrationSmoke/**
-      - database/migrations/001_initial_schema.sql
-
+      - database/migrations/**
 permissions:
   contents: read
 
@@ -66,7 +65,10 @@ jobs:
             exit 1
           fi
           sql -Q 'CREATE DATABASE [NetCafeManager_CI];' </dev/null
-          sql -d NetCafeManager_CI < database/migrations/001_initial_schema.sql
+          for migration in database/migrations/*.sql; do
+            echo "Applying $(basename "$migration")..."
+            sql -d NetCafeManager_CI < "$migration"
+          done
           endpoint="$(docker port "$container_id" 1433/tcp)"
           port="${endpoint##*:}"
           export NETCAFE_NETWORK_SMOKE_CONNECTION="Server=127.0.0.1,${port};Database=NetCafeManager_CI;User ID=sa;Password=${MSSQL_SA_PASSWORD};Encrypt=True;TrustServerCertificate=True;"

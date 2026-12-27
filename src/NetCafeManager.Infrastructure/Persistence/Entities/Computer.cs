@@ -8,6 +8,10 @@ public sealed class Computer
     public string? MacAddress { get; set; }
     public required string Status { get; set; }
     public DateTime? LastHeartbeatAtUtc { get; set; }
+    public string ConnectionStatus { get; set; } = "ChuaXacDinh";
+    public long StatusVersion { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+    public DateTime? CloudSyncedAtUtc { get; set; }
     public string? MaintenanceReason { get; set; }
 
     public ICollection<UsageSession> UsageSessions { get; } = [];

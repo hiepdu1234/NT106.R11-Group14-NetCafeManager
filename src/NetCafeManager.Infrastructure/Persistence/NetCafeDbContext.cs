@@ -21,6 +21,9 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
     public DbSet<PolicyViolation> PolicyViolations => Set<PolicyViolation>();
     public DbSet<AdministrativeAudit> AdministrativeAudits => Set<AdministrativeAudit>();
     public DbSet<MachineStatusHistory> MachineStatusHistories => Set<MachineStatusHistory>();
+    public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
+    public DbSet<RegistrationOtp> RegistrationOtps => Set<RegistrationOtp>();
+    public DbSet<SyncOutbox> SyncOutbox => Set<SyncOutbox>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -39,6 +42,9 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
         ConfigurePolicyViolations(modelBuilder);
         ConfigureAdministrativeAudits(modelBuilder);
         ConfigureMachineStatusHistories(modelBuilder);
+        ConfigureSystemSettings(modelBuilder);
+        ConfigureRegistrationOtps(modelBuilder);
+        ConfigureSyncOutbox(modelBuilder);
     }
 
     private static void ConfigureAccounts(ModelBuilder modelBuilder)
@@ -101,6 +107,14 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
             entity.Property(account => account.IsActive)
                 .HasColumnName("TrangThai")
                 .HasDefaultValue(true);
+            entity.Property(account => account.EmailVerified)
+                .HasColumnName("EmailVerified")
+                .HasDefaultValue(false);
+            entity.Property(account => account.CreatedAtUtc)
+                .HasColumnName("CreatedAtUtc")
+                .HasColumnType("datetime2(7)")
+                .HasDefaultValueSql("SYSUTCDATETIME()")
+                .ValueGeneratedOnAdd();
         });
     }
 
@@ -143,6 +157,20 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
                 .IsRequired();
             entity.Property(computer => computer.LastHeartbeatAtUtc)
                 .HasColumnName("LanHeartbeatCuoi")
+                .HasColumnType("datetime2");
+            entity.Property(computer => computer.ConnectionStatus)
+                .HasColumnName("ConnectionStatus")
+                .HasMaxLength(20)
+                .HasDefaultValue("ChuaXacDinh")
+                .IsRequired();
+            entity.Property(computer => computer.StatusVersion)
+                .HasColumnName("StatusVersion")
+                .HasDefaultValue(0L);
+            entity.Property(computer => computer.UpdatedAtUtc)
+                .HasColumnName("UpdatedAtUtc")
+                .HasColumnType("datetime2");
+            entity.Property(computer => computer.CloudSyncedAtUtc)
+                .HasColumnName("CloudSyncedAtUtc")
                 .HasColumnType("datetime2");
             entity.Property(computer => computer.MaintenanceReason)
                 .HasColumnName("LyDoBaoTri")
@@ -739,5 +767,60 @@ public sealed class NetCafeDbContext(DbContextOptions<NetCafeDbContext> options)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }
-}
 
+    private static void ConfigureSystemSettings(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SystemSettings>(entity =>
+        {
+            entity.ToTable("SYSTEM_SETTINGS");
+            entity.HasKey(item => item.SettingsId);
+            entity.Property(item => item.SettingsId).HasColumnName("SettingsId");
+            entity.Property(item => item.IsSystemConfigured).HasColumnName("IsSystemConfigured");
+            entity.Property(item => item.DefaultHourlyRate).HasColumnName("DefaultHourlyRate").HasPrecision(12, 2);
+            entity.Property(item => item.RegistrationOtpLifetimeSeconds).HasColumnName("RegistrationOtpLifetimeSeconds");
+            entity.Property(item => item.HeartbeatIntervalSeconds).HasColumnName("HeartbeatIntervalSeconds");
+            entity.Property(item => item.HeartbeatTimeoutSeconds).HasColumnName("HeartbeatTimeoutSeconds");
+            entity.Property(item => item.InitializedAtUtc).HasColumnName("InitializedAtUtc").HasColumnType("datetime2");
+        });
+    }
+
+    private static void ConfigureRegistrationOtps(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<RegistrationOtp>(entity =>
+        {
+            entity.ToTable("REGISTRATION_OTP");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
+            entity.Property(item => item.Identifier).HasColumnName("Identifier").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.Email).HasColumnName("Email").HasMaxLength(255).IsRequired();
+            entity.Property(item => item.OtpHash).HasColumnName("OtpHash").HasMaxLength(128).IsUnicode(false).IsRequired();
+            entity.Property(item => item.ExpiresAtUtc).HasColumnName("ExpiresAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.FailedAttempts).HasColumnName("FailedAttempts");
+            entity.Property(item => item.ResendAvailableAtUtc).HasColumnName("ResendAvailableAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.IsUsed).HasColumnName("IsUsed");
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2");
+            entity.HasIndex(item => new { item.Identifier, item.CreatedAtUtc });
+        });
+    }
+
+    private static void ConfigureSyncOutbox(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SyncOutbox>(entity =>
+        {
+            entity.ToTable("SYNC_OUTBOX");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).HasColumnName("Id").ValueGeneratedNever();
+            entity.Property(item => item.AggregateType).HasColumnName("AggregateType").HasMaxLength(80).IsRequired();
+            entity.Property(item => item.AggregateId).HasColumnName("AggregateId").HasMaxLength(100).IsRequired();
+            entity.Property(item => item.AggregateVersion).HasColumnName("AggregateVersion");
+            entity.Property(item => item.EventType).HasColumnName("EventType").HasMaxLength(100).IsRequired();
+            entity.Property(item => item.PayloadJson).HasColumnName("PayloadJson").HasColumnType("nvarchar(max)").IsRequired();
+            entity.Property(item => item.CreatedAtUtc).HasColumnName("CreatedAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.ProcessedAtUtc).HasColumnName("ProcessedAtUtc").HasColumnType("datetime2");
+            entity.Property(item => item.AttemptCount).HasColumnName("AttemptCount");
+            entity.Property(item => item.LastError).HasColumnName("LastError").HasMaxLength(1000);
+            entity.HasIndex(item => new { item.AggregateType, item.AggregateId, item.AggregateVersion, item.EventType }).IsUnique();
+            entity.HasIndex(item => item.CreatedAtUtc).HasFilter("[ProcessedAtUtc] IS NULL");
+        });
+    }
+}
