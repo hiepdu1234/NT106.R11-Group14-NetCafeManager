@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Server.Billing;
 using NetCafeManager.Shared.Billing;
@@ -158,11 +159,20 @@ public sealed class UsageSessionService
             "Đã bắt đầu phiên sử dụng.");
     }
 
-    public async Task<SessionResult<UsageSessionSummary>> EndAsync(
+    public Task<SessionResult<UsageSessionSummary>> EndAsync(
         AuthenticatedUser actor,
         long sessionId,
         string? reason,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => EndCoreAsync(actor, sessionId, reason, cancellationToken),
+            cancellationToken);
+
+    private async Task<SessionResult<UsageSessionSummary>> EndCoreAsync(
+        AuthenticatedUser actor,
+        long sessionId,
+        string? reason,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (sessionId <= 0)
