@@ -19,6 +19,18 @@ internal sealed partial class AdminDashboardControl
         var type = dialog.AddCombo("Loại máy (Server lưu lại, máy trạm không tự đổi được)",
             [MachineDeviceTypes.Client, MachineDeviceTypes.Administration], DeviceTypeText);
         type.SelectedItem = current?.DeviceType ?? MachineDeviceTypes.Client;
+        // The type goes with the name typed here, not with the row that happens to be selected:
+        // a new name is a client machine until the administrator picks something else.
+        bool typeChosen = false;
+        type.SelectionChangeCommitted += (_, _) => typeChosen = true;
+        name.TextChanged += (_, _) =>
+        {
+            if (typeChosen) return;
+            type.SelectedItem = _machines.Rows.Cast<DataGridViewRow>()
+                .Select(row => row.Tag).OfType<MachineAdminSummary>()
+                .FirstOrDefault(machine => string.Equals(machine.Name, name.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?.DeviceType ?? MachineDeviceTypes.Client;
+        };
         var validity = dialog.AddNumber("Thời hạn hiệu lực (5–120 phút)", 15, 5, 120, 0);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         var result = await SendAsync<AdminResult<MachineEnrollmentIssuedDto>>(NetworkMessageTypes.AdminMachineCreateEnrollment,

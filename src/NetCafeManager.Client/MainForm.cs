@@ -163,10 +163,7 @@ public sealed class MainForm : Form
         };
         var subtitle = new Label
         {
-            Text = _mockMode
-                ? "Chỉ dùng dữ liệu thử nghiệm – không có Server thật"
-                : "Đăng nhập chung cho khách hàng và quản trị viên | Phiên bản " +
-                  ProtocolVersions.OfProgram(typeof(MainForm).Assembly),
+            Text = _mockMode ? "Chỉ dùng dữ liệu thử nghiệm – không có Server thật" : "Đăng nhập chung cho khách hàng và quản trị viên",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.FromArgb(203, 213, 225),
@@ -326,21 +323,12 @@ public sealed class MainForm : Form
         _forgotPage.RequestOtpRequested += async (_, _) =>
             await _controller.ExecuteAsync(_controller.RequestOtpAsync);
 
-        _forgotPage.PreviewOtpRequested += (_, _) =>
-        {
-            ShowPage("otp");
-
-            SetStatus(
-                "Chế độ xem trước: muốn xác minh OTP cần yêu cầu mã trước.");
-        };
-
         _forgotPage.BackRequested += (_, _) =>
             ShowPage("login");
 
         _buttons.AddRange(new[]
         {
             _forgotPage.RequestOtpButton,
-            _forgotPage.PreviewOtpButton,
             _forgotPage.BackButton
         });
 
@@ -348,13 +336,8 @@ public sealed class MainForm : Form
 
         // Recovery OTP
         _otpPage.VerifyOtpRequested += async (_, _) => await _controller.ExecuteAsync(_controller.VerifyOtpAsync);
-        _otpPage.PreviewResetRequested += (_, _) =>
-        {
-            ShowPage("reset");
-            SetStatus("Chỉ xem giao diện. Phải xác minh OTP thành công mới được đặt lại mật khẩu.");
-        };
         _otpPage.BackRequested += (_, _) => ShowPage("forgot");
-        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.PreviewResetButton, _otpPage.BackButton });
+        _buttons.AddRange(new[] { _otpPage.VerifyOtpButton, _otpPage.BackButton });
         RegisterPage("otp", _otpPage);
 
         // Reset Password

@@ -27,17 +27,12 @@ internal sealed class ForgotPasswordControl : UserControl
     internal Button RequestOtpButton { get; } =
         NewButton("Yêu cầu mã OTP", isPrimary: true);
 
-    internal Button PreviewOtpButton { get; } =
-        NewButton("Xem trước giao diện nhập OTP");
-
     internal Button BackButton { get; } =
         NewButton("Quay lại");
 
     // 3. Các sự kiện giao tiếp với MainForm
 
     public event EventHandler? RequestOtpRequested;
-
-    public event EventHandler? PreviewOtpRequested;
 
     public event EventHandler? BackRequested;
 
@@ -74,8 +69,6 @@ internal sealed class ForgotPasswordControl : UserControl
 
         AddItem(page, RequestOtpButton);
 
-        AddItem(page, PreviewOtpButton);
-
         AddItem(page, BackButton);
 
         Controls.Add(page);
@@ -88,12 +81,6 @@ internal sealed class ForgotPasswordControl : UserControl
         RequestOtpButton.Click += (_, _) =>
         {
             RequestOtpRequested?.Invoke(
-                this, EventArgs.Empty);
-        };
-
-        PreviewOtpButton.Click += (_, _) =>
-        {
-            PreviewOtpRequested?.Invoke(
                 this, EventArgs.Empty);
         };
 
