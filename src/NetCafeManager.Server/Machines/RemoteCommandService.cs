@@ -54,7 +54,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         {
             return AdminResult<RemoteCommandSummary>.Failure(
                 "COMMAND_FORBIDDEN",
-                "Administrator role is required.");
+                "Chỉ quản trị viên được gửi lệnh tới máy trạm.");
         }
 
         string commandType = request.CommandType?.Trim() ?? string.Empty;
@@ -62,7 +62,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         {
             return AdminResult<RemoteCommandSummary>.Failure(
                 "COMMAND_INVALID",
-                "Remote command is invalid.");
+                "Lệnh gửi tới máy trạm không hợp lệ.");
         }
 
         await using var db = new NetCafeDbContext(_options);
@@ -226,7 +226,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         ArgumentNullException.ThrowIfNull(machine);
         if (machine.ExpiresAt <= _clock.GetUtcNow())
             return SessionResult<RemoteCommandPollResponse>.Failure(
-                "COMMAND_VERIFICATION_EXPIRED", "Machine verification has expired.");
+                "COMMAND_VERIFICATION_EXPIRED", "Xác thực máy trạm đã hết hạn.");
 
         await using var db = new NetCafeDbContext(_options);
         Computer? computer = await db.Computers.AsNoTracking().SingleOrDefaultAsync(
@@ -234,10 +234,10 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
             cancellationToken);
         if (computer is null)
             return SessionResult<RemoteCommandPollResponse>.Failure(
-                "COMMAND_MACHINE_NOT_FOUND", "Machine was not found.");
+                "COMMAND_MACHINE_NOT_FOUND", "Không tìm thấy máy trạm.");
         if (computer.KeyRevokedAtUtc is not null)
             return SessionResult<RemoteCommandPollResponse>.Failure(
-                "COMMAND_KEY_REVOKED", "Machine key has been revoked.");
+                "COMMAND_KEY_REVOKED", "Khóa xác thực của máy trạm đã bị thu hồi.");
 
         // Polling must never update LastHeartbeatAtUtc or revive a disconnected
         // machine. Heartbeats remain the only source of connection liveness.
@@ -246,7 +246,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         PendingRemoteCommand? command = await TakePendingAsync(machine, cancellationToken);
         return SessionResult<RemoteCommandPollResponse>.Success(
             new RemoteCommandPollResponse(command, computer.Status, computer.MaintenanceReason),
-            "Command poll completed.");
+            "Đã kiểm tra lệnh chờ.");
     }
 
     public Task<PendingRemoteCommand?> TakePendingAsync(
@@ -305,12 +305,12 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         ArgumentNullException.ThrowIfNull(machine);
         if (machine.ExpiresAt <= _clock.GetUtcNow())
             return SessionResult<RemoteCommandSummary>.Failure(
-                "COMMAND_VERIFICATION_EXPIRED", "Machine verification has expired.");
+                "COMMAND_VERIFICATION_EXPIRED", "Xác thực máy trạm đã hết hạn.");
         if (request.CommandId == Guid.Empty)
         {
             return SessionResult<RemoteCommandSummary>.Failure(
                 "COMMAND_INVALID",
-                "Remote command result is invalid.");
+                "Kết quả lệnh không hợp lệ.");
         }
 
         await using var db = new NetCafeDbContext(_options);
@@ -332,14 +332,14 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         {
             return SessionResult<RemoteCommandSummary>.Failure(
                 "COMMAND_NOT_FOUND",
-                "Remote command was not found for this machine.");
+                "Không tìm thấy lệnh này của máy trạm.");
         }
 
         if (command.Computer.KeyRevokedAtUtc is not null)
         {
             return SessionResult<RemoteCommandSummary>.Failure(
                 "COMMAND_KEY_REVOKED",
-                "Machine key has been revoked.");
+                "Khóa xác thực của máy trạm đã bị thu hồi.");
         }
 
         // The machine may have carried out the command and lost its connection before it could
@@ -356,7 +356,7 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
             await transaction.CommitAsync(cancellationToken);
             return SessionResult<RemoteCommandSummary>.Success(
                 ToSummary(command),
-                "Remote command result was already recorded.");
+                "Kết quả lệnh đã được ghi nhận trước đó.");
         }
 
         DateTime now = _clock.GetUtcNow().UtcDateTime;
@@ -470,8 +470,8 @@ public sealed class RemoteCommandService : IRemoteCommandDispatcher
         return SessionResult<RemoteCommandSummary>.Success(
             ToSummary(command),
             succeeded
-                ? "Remote command completed successfully."
-                : "Remote command failed.");
+                ? "Máy trạm đã thực hiện lệnh."
+                : "Máy trạm không thực hiện được lệnh.");
     }
 
     private DateTime OldestLiveUtc() =>

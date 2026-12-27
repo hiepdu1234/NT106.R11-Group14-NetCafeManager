@@ -43,6 +43,7 @@ public sealed class AdminOperationsTcpHandler
         NetworkMessageTypes.AdminInventoryAdjust,
         NetworkMessageTypes.AdminInventoryDelete,
         NetworkMessageTypes.AdminInvoiceList,
+        NetworkMessageTypes.AdminInvoiceSessionList,
         NetworkMessageTypes.AdminInvoiceCreate,
         NetworkMessageTypes.AdminInvoiceSetStatus,
         NetworkMessageTypes.AdminRefundCreate,
@@ -199,6 +200,12 @@ public sealed class AdminOperationsTcpHandler
                     NetworkResponseFactory.Result(
                         request,
                         await _invoices.ListAsync(context.User!, cancellationToken: cancellationToken)),
+                NetworkMessageTypes.AdminInvoiceSessionList =>
+                    NetworkResponseFactory.Result(
+                        request,
+                        await _invoices.ListUninvoicedSessionsAsync(
+                            context.User!,
+                            cancellationToken: cancellationToken)),
                 NetworkMessageTypes.AdminInvoiceCreate =>
                     await CreateInvoiceAsync(request, context, cancellationToken),
                 NetworkMessageTypes.AdminInvoiceSetStatus =>

@@ -16,6 +16,9 @@ var hasher = new Pbkdf2PasswordHasher();
 var adminId = Guid.NewGuid();
 var customerId = Guid.NewGuid();
 long sessionId;
+long laterSessionId;
+long runningSessionId;
+decimal expectedServiceCost;
 
 await using (var db = new NetCafeDbContext(options))
 {
@@ -55,12 +58,59 @@ await using (var db = new NetCafeDbContext(options))
         BalanceAfter = customer.Balance,
         PurchasedAtUtc = DateTime.UtcNow
     });
+    var later = new UsageSession
+    {
+        ComputerId = computer.Id,
+        AccountId = customerId,
+        StartedAtUtc = DateTime.UtcNow.AddMinutes(1),
+        EndedAtUtc = DateTime.UtcNow.AddMinutes(5),
+        HourlyRateApplied = 10_000m,
+        UsageCost = 667m,
+        Status = "KetThuc",
+        EndReason = "KhachKetThuc"
+    };
+    var running = new UsageSession
+    {
+        ComputerId = computer.Id,
+        AccountId = customerId,
+        StartedAtUtc = DateTime.UtcNow.AddMinutes(6),
+        HourlyRateApplied = 10_000m,
+        UsageCost = 0m,
+        Status = "DangSuDung"
+    };
+    db.UsageSessions.AddRange(later, running);
     await db.SaveChangesAsync();
     sessionId = session.Id;
+    laterSessionId = later.Id;
+    runningSessionId = running.Id;
+    expectedServiceCost = 2 * item.UnitPrice;
 }
 
 var administrator = new AuthenticatedUser(adminId, "admin-invoice", UserRole.Administrator, 0m);
 var service = new InvoiceService(connectionString);
+
+IReadOnlyList<UninvoicedSessionSummary> waiting = await service.ListUninvoicedSessionsAsync(administrator);
+Assert(waiting.Select(row => row.UsageSessionId).SequenceEqual([laterSessionId, sessionId]),
+    "Danh sách chỉ gồm phiên đã kết thúc chưa có hóa đơn, phiên mới nhất đứng đầu.");
+Assert(waiting.All(row => row.UsageSessionId != runningSessionId), "Phiên đang chơi không được nằm trong danh sách.");
+UninvoicedSessionSummary first = waiting.Single(row => row.UsageSessionId == sessionId);
+Assert(first.Username == "client-invoice" && first.ComputerName == "MAY-INVOICE" && first.UsageCost == 20_000m &&
+       first.ServiceCost == expectedServiceCost && first.EndedAt > first.StartedAt,
+    "Danh sách phải cho biết đúng khách, máy và số tiền của phiên.");
+Assert(waiting.Single(row => row.UsageSessionId == laterSessionId).ServiceCost == 0m,
+    "Phiên không mua hàng phải có tiền dịch vụ bằng 0.");
+Assert((await service.ListUninvoicedSessionsAsync(administrator, maximum: 1)).Single().UsageSessionId == laterSessionId,
+    "Giới hạn số dòng phải giữ phiên mới nhất.");
+bool listForbidden = false;
+try
+{
+    await service.ListUninvoicedSessionsAsync(new AuthenticatedUser(customerId, "client-invoice", UserRole.Client, 0m));
+}
+catch (UnauthorizedAccessException)
+{
+    listForbidden = true;
+}
+Assert(listForbidden, "Khách hàng không được xem danh sách phiên chưa lập hóa đơn.");
 
 InvoiceResult<InvoiceSummary> unsupportedDiscount = await service.CreateAsync(
     administrator,
@@ -80,6 +130,10 @@ if (!created.IsSuccess || created.Value is null)
 InvoiceSummary createdInvoice = created.Value;
 Assert(createdInvoice.TotalAmount == createdInvoice.UsageCost + createdInvoice.ServiceCost,
     "Tổng tiền hóa đơn phải đúng.");
+Assert(createdInvoice.TotalAmount == first.UsageCost + first.ServiceCost,
+    "Số tiền xem trước phải bằng số tiền trên hóa đơn.");
+Assert((await service.ListUninvoicedSessionsAsync(administrator)).Select(row => row.UsageSessionId).SequenceEqual([laterSessionId]),
+    "Phiên đã có hóa đơn phải rời khỏi danh sách.");
 
 InvoiceResult<InvoiceSummary> repeated = await service.CreateAsync(
     administrator,

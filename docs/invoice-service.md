@@ -7,7 +7,14 @@
 - Tiền giờ lấy từ ảnh chụp `UsageCost` của phiên.
 - Tiền dịch vụ lấy từ số lượng và đơn giá đã lưu trong chi tiết dịch vụ.
 - Hóa đơn mới có trạng thái `ChuaThanhToan`.
-- Quản trị viên chỉ có thể xác nhận hóa đơn sang `DaThanhToan`.
+- Quản trị viên chỉ có thể xác nhận hóa đơn sang `DaThanhToan`, không đổi ngược lại.
+  Vì vậy giao diện chỉ có nút **Đã thanh toán**.
+
+## Chọn phiên để lập hóa đơn
+
+Nút **Lập hóa đơn** gửi `ADMIN_INVOICE_SESSION_LIST`. Server trả tối đa 200 phiên mới nhất
+đã kết thúc mà chưa có hóa đơn, kèm khách, máy, giờ chơi và số tiền. Phiên cũ hơn vẫn lập
+được bằng cách nhập mã phiên. Lập xong, bảng hóa đơn chọn sẵn hóa đơn vừa tạo.
 
 ## Không trừ số dư lần hai
 

@@ -227,6 +227,8 @@ internal sealed class MockServerGateway(MockScenario scenario) : IServerGateway
                     if (scenario.TakeFault("inventory")) throw new InvalidOperationException("Mock: lỗi tải tab Kho lần đầu.");
                     return Products();
                 case NetworkMessageTypes.AdminInvoiceList: return new[] { SampleInvoice(now) };
+                case NetworkMessageTypes.AdminInvoiceSessionList:
+                    return new[] { new UninvoicedSessionSummary(2, "mock-client", "Khách hàng mẫu", _machine, now.AddHours(-1), now, 10000m, 5000m) };
                 case NetworkMessageTypes.AdminInvoiceSetStatus:
                     var invoice = Read<InvoiceStatusRequest>(data);
                     return invoice.InvoiceId == 1 && invoice.Status == InvoiceStatuses.Paid

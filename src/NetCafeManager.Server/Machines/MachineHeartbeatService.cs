@@ -42,7 +42,7 @@ public sealed class MachineHeartbeatService
         {
             return SessionResult<MachineHeartbeatAck>.Failure(
                 "HEARTBEAT_VERIFICATION_EXPIRED",
-                "Xac thuc may tram da het han.");
+                "Xác thực máy trạm đã hết hạn.");
         }
 
         await using var db = new NetCafeDbContext(_options);
@@ -58,14 +58,14 @@ public sealed class MachineHeartbeatService
         {
             return SessionResult<MachineHeartbeatAck>.Failure(
                 "HEARTBEAT_MACHINE_NOT_FOUND",
-                "Khong tim thay may tram.");
+                "Không tìm thấy máy trạm.");
         }
 
         if (computer.KeyRevokedAtUtc is not null)
         {
             return SessionResult<MachineHeartbeatAck>.Failure(
                 "HEARTBEAT_KEY_REVOKED",
-                "Khoa xac thuc cua may tram da bi thu hoi.");
+                "Khóa xác thực của máy trạm đã bị thu hồi.");
         }
 
         // Remotely locked, maintenance, or incident workstations keep their control
@@ -105,7 +105,7 @@ public sealed class MachineHeartbeatService
                 (int)HeartbeatDefaults.Interval.TotalSeconds,
                 ComputerStatus: computer.Status,
                 MaintenanceReason: computer.MaintenanceReason),
-            "Server da nhan heartbeat.");
+            "Server đã nhận heartbeat.");
     }
 
     public Task MarkDisconnectedAsync(

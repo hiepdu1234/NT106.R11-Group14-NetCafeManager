@@ -233,10 +233,10 @@ public sealed class MachineTcpHandler
     {
         if (context.VerifiedMachine is not { } machine || _remoteCommands is null)
             return NetworkResponseFactory.Error(request, "COMMAND_MACHINE_REQUIRED",
-                "Machine handshake is required before polling commands.");
+                "Máy trạm phải xác thực trước khi hỏi lệnh.");
         if (context.HeartbeatTimedOut || machine.ExpiresAt <= _clock.GetUtcNow())
             return NetworkResponseFactory.Error(request, "COMMAND_VERIFICATION_EXPIRED",
-                "Machine verification has expired. Reconnect and authenticate the machine.");
+                "Xác thực máy trạm đã hết hạn. Hãy kết nối lại Server.");
 
         try
         {
@@ -276,7 +276,7 @@ public sealed class MachineTcpHandler
 
         if (context.HeartbeatTimedOut || context.VerifiedMachine.ExpiresAt <= _clock.GetUtcNow())
             return NetworkResponseFactory.Error(request, "COMMAND_VERIFICATION_EXPIRED",
-                "Machine verification has expired. Reconnect and authenticate the machine.");
+                "Xác thực máy trạm đã hết hạn. Hãy kết nối lại Server.");
 
         RemoteCommandResultRequest? payload;
         try

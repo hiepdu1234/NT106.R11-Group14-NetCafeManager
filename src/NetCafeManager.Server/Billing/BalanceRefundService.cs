@@ -47,7 +47,7 @@ public sealed class BalanceRefundService
         {
             return Failure(
                 "REFUND_FORBIDDEN",
-                "Chi quan tri vien duoc hoan tien va dong tai khoan.");
+                "Chỉ quản trị viên được hoàn tiền và đóng tài khoản.");
         }
 
         string method = request.Method?.Trim() ?? string.Empty;
@@ -56,21 +56,21 @@ public sealed class BalanceRefundService
         {
             return Failure(
                 "REFUND_INVALID_REQUEST",
-                "Ma yeu cau hoac tai khoan khach hang khong hop le.");
+                "Mã yêu cầu hoặc tài khoản khách hàng không hợp lệ.");
         }
 
         if (!RefundMethods.IsSupported(method))
         {
             return Failure(
                 "REFUND_INVALID_METHOD",
-                "Phuong thuc hoan tien phai la TienMat hoac ChuyenKhoan.");
+                "Phương thức hoàn tiền phải là tiền mặt hoặc chuyển khoản.");
         }
 
         if (reason.Length is 0 or > 500)
         {
             return Failure(
                 "REFUND_INVALID_REASON",
-                "Ly do hoan tien la bat buoc va khong duoc vuot qua 500 ky tu.");
+                "Hãy nhập lý do hoàn tiền, tối đa 500 ký tự.");
         }
 
         await using var db = new NetCafeDbContext(_options);
@@ -102,12 +102,12 @@ public sealed class BalanceRefundService
             {
                 return Failure(
                     "REFUND_COMMAND_CONFLICT",
-                    "Ma yeu cau da duoc dung cho mot giao dich khac.");
+                    "Mã yêu cầu đã được dùng cho một giao dịch khác.");
             }
 
             return BillingResult<BalanceRefundReceipt>.Success(
                 ToReceipt(previous),
-                "Yeu cau da duoc xu ly truoc do; tra lai ket qua cu.");
+                "Yêu cầu đã được xử lý trước đó; hệ thống trả lại kết quả cũ.");
         }
 
         Account? administrator = await db.Accounts.SingleOrDefaultAsync(
@@ -119,7 +119,7 @@ public sealed class BalanceRefundService
         {
             return Failure(
                 "REFUND_ADMIN_NOT_FOUND",
-                "Tai khoan quan tri vien khong con hop le.");
+                "Tài khoản quản trị viên không còn hợp lệ.");
         }
 
         Account? customer = await db.Accounts.SingleOrDefaultAsync(
@@ -130,14 +130,14 @@ public sealed class BalanceRefundService
         {
             return Failure(
                 "REFUND_CUSTOMER_NOT_FOUND",
-                "Khong tim thay tai khoan khach hang.");
+                "Không tìm thấy tài khoản khách hàng.");
         }
 
         if (!customer.IsActive)
         {
             return Failure(
                 "REFUND_CUSTOMER_INACTIVE",
-                "Tai khoan khach hang da bi khoa hoac da dong.");
+                "Tài khoản khách hàng đã bị khóa hoặc đã đóng.");
         }
 
         bool hasActiveSession = await db.UsageSessions.AnyAsync(
@@ -149,14 +149,14 @@ public sealed class BalanceRefundService
         {
             return Failure(
                 "REFUND_ACTIVE_SESSION",
-                "Phai ket thuc phien su dung truoc khi hoan tien.");
+                "Phải kết thúc phiên sử dụng trước khi hoàn tiền.");
         }
 
         if (customer.Balance <= 0m)
         {
             return Failure(
                 "REFUND_NO_BALANCE",
-                "Tai khoan khong con so du de hoan.");
+                "Tài khoản không còn số dư để hoàn.");
         }
 
         decimal balanceBefore = customer.Balance;
@@ -189,12 +189,12 @@ public sealed class BalanceRefundService
             ServerLog.Error("DATABASE_WRITE_FAILED", "Khong ghi duoc giao dich hoan tien.", ex);
             return Failure(
                 "REFUND_SAVE_FAILED",
-                "Khong the ghi nhan giao dich hoan tien. Hay kiem tra va thu lai.");
+                "Không ghi nhận được giao dịch hoàn tiền. Hãy kiểm tra và thử lại.");
         }
 
         return BillingResult<BalanceRefundReceipt>.Success(
             ToReceipt(refund),
-            "Da hoan toan bo so du va dong tai khoan khach hang.");
+            "Đã hoàn toàn bộ số dư và đóng tài khoản khách hàng.");
     }
 
     public async Task<IReadOnlyList<BalanceRefundHistoryItem>> GetHistoryAsync(
@@ -208,7 +208,7 @@ public sealed class BalanceRefundService
         if (!canRead)
         {
             throw new UnauthorizedAccessException(
-                "Khong duoc xem lich su hoan tien cua tai khoan khac.");
+                "Không được xem lịch sử hoàn tiền của tài khoản khác.");
         }
 
         await using var db = new NetCafeDbContext(_options);

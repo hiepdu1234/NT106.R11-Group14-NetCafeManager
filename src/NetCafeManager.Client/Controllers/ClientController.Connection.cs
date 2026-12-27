@@ -327,7 +327,7 @@ internal sealed partial class ClientController
                 }
 
                 SetConnectionState(ConnectionState.Disconnected);
-                SetStatus("Heartbeat thất bại. Client đã khóa giao dịch và đang khôi phục kết nối.",
+                SetStatus("Mất liên lạc với Server. Máy tạm khóa giao dịch và đang tự kết nối lại.",
                     error: true);
 
                 if (Volatile.Read(ref _reconnectInProgress) == 1)

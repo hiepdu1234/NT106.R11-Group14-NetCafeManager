@@ -361,7 +361,7 @@ public sealed class MachineEnrollmentService
         }
 
         string? reason = string.IsNullOrWhiteSpace(request.Reason)
-            ? "Revoked by administrator"
+            ? "Quản trị viên thu hồi khóa máy"
             : request.Reason.Trim();
         if (request.ComputerId <= 0 || reason.Length > 500)
         {

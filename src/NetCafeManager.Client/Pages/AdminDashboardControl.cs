@@ -55,8 +55,7 @@ internal sealed partial class AdminDashboardControl : UserControl
         _send = send ?? throw new ArgumentNullException(nameof(send));
         _setStatus = setStatus ?? throw new ArgumentNullException(nameof(setStatus));
         Dock = DockStyle.Fill;
-        Height = 465;
-        MinimumSize = new Size(760, 430);
+        MinimumSize = new Size(760, 465);
         BuildLayout();
     }
 
@@ -213,9 +212,8 @@ internal sealed partial class AdminDashboardControl : UserControl
             "Hóa đơn",
             _invoices,
             ("Làm mới", () => LoadInvoicesAsync()),
-            ("Lập từ mã phiên", CreateInvoiceAsync),
-            ("Đã thanh toán", () => SetInvoiceStatusAsync(InvoiceStatuses.Paid)),
-            ("Chưa thanh toán", () => SetInvoiceStatusAsync(InvoiceStatuses.Unpaid)));
+            ("Lập hóa đơn", CreateInvoiceAsync),
+            ("Đã thanh toán", ConfirmInvoicePaidAsync));
     }
 
     private TabPage BuildMachineTab()
@@ -516,6 +514,7 @@ internal sealed partial class AdminDashboardControl : UserControl
                     password.Text));
         EnsureSuccess(result.IsSuccess, result.Message);
         await LoadCustomersAsync();
+        SelectRow(_customers, result.Value?.Id);
     }
 
     private async Task UpdateCustomerAsync()
@@ -635,6 +634,7 @@ internal sealed partial class AdminDashboardControl : UserControl
                     active.Checked));
         EnsureSuccess(result.IsSuccess, result.Message);
         await LoadPackagesAsync();
+        SelectRow(_packages, result.Value?.Id);
     }
 
     private async Task SaveInventoryAsync(ServiceItemSummary? existing)
@@ -653,7 +653,12 @@ internal sealed partial class AdminDashboardControl : UserControl
         NumericUpDown stock = dialog.AddNumber(
             "Số lượng tồn", existing?.StockQuantity ?? 0, 0, 1_000_000, 0);
         NumericUpDown reference = dialog.AddNumber(
-            "Mức tồn chuẩn", existing?.ReferenceStockQuantity ?? 10, 1, 1_000_000, 0);
+            "Mức tồn chuẩn", existing?.ReferenceStockQuantity ?? 100, 1, 1_000_000, 0);
+        Label threshold = dialog.AddNote();
+        void ShowThreshold() => threshold.Text = LowStockText((string)type.SelectedItem!, (int)reference.Value);
+        type.SelectedIndexChanged += (_, _) => ShowThreshold();
+        reference.ValueChanged += (_, _) => ShowThreshold();
+        ShowThreshold();
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
 
         string selectedType = (string)type.SelectedItem!;
@@ -670,6 +675,17 @@ internal sealed partial class AdminDashboardControl : UserControl
                     selectedType == ServiceItemTypes.Product ? (int)reference.Value : null));
         EnsureSuccess(result.IsSuccess, result.Message);
         await LoadInventoryAsync();
+        SelectRow(_inventory, result.Value?.Id);
+    }
+
+    // Cùng quy tắc với Server: tồn kho dưới 10% mức chuẩn là sắp hết.
+    internal static string LowStockText(string type, int reference)
+    {
+        if (type != ServiceItemTypes.Product) return "Dịch vụ này không tính tồn kho.";
+        int last = (reference - 1) / 10;
+        return last == 0
+            ? "Với mức này, phần mềm chỉ báo Sắp hết khi kho đã về 0."
+            : $"Phần mềm báo Sắp hết khi kho còn từ {last:N0} trở xuống.";
     }
 
     private async Task AdjustInventoryAsync()
@@ -709,32 +725,6 @@ internal sealed partial class AdminDashboardControl : UserControl
             new ServiceItemIdRequest(item.Id));
         EnsureSuccess(result.IsSuccess, result.Message);
         await LoadInventoryAsync();
-    }
-
-    private async Task CreateInvoiceAsync()
-    {
-        using var dialog = new AdminInputDialog("Lập hóa đơn từ phiên đã kết thúc");
-        NumericUpDown sessionId = dialog.AddNumber(
-            "Mã phiên sử dụng", 1, 1, 9_999_999_999m, 0);
-        if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
-
-        InvoiceResult<InvoiceSummary> result =
-            await SendAsync<InvoiceResult<InvoiceSummary>>(
-                NetworkMessageTypes.AdminInvoiceCreate,
-                new CreateInvoiceRequest((long)sessionId.Value, 0m));
-        EnsureSuccess(result.IsSuccess, result.Message);
-        await LoadInvoicesAsync();
-    }
-
-    private async Task SetInvoiceStatusAsync(string status)
-    {
-        InvoiceSummary invoice = SelectedInvoice();
-        InvoiceResult<InvoiceSummary> result =
-            await SendAsync<InvoiceResult<InvoiceSummary>>(
-                NetworkMessageTypes.AdminInvoiceSetStatus,
-                new InvoiceStatusRequest(invoice.Id, status));
-        EnsureSuccess(result.IsSuccess, result.Message);
-        await LoadInvoicesAsync();
     }
 
     private async Task LoadMachinesAsync(

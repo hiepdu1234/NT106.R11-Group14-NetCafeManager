@@ -6,6 +6,7 @@
 - Client đọc danh sách đã lưu trên Server.
 - Sản phẩm quản lý đơn giá, đơn vị tính, số lượng tồn và mức tồn chuẩn.
 - Tồn kho dưới 10% mức chuẩn được đánh dấu `It`; từ 10% trở lên là `Nhieu`.
+- Hộp thêm mặt hàng điền sẵn mức chuẩn 100 (báo khi còn từ 9 trở xuống) và ghi rõ ngưỡng báo dưới ô nhập.
 - Điều chỉnh nhập/xuất kho được khóa theo mã sản phẩm để tránh mất cập nhật đồng thời.
 - Không cho xuất vượt tồn kho và không xóa mục đã phát sinh sử dụng.
 

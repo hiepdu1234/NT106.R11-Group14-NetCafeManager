@@ -55,7 +55,7 @@ public sealed class AdministrativeAuditService
                         Succeeded = succeeded,
                         Description = Limit(
                             string.IsNullOrWhiteSpace(description)
-                                ? "Administrator command was processed."
+                                ? "Đã xử lý thao tác quản trị."
                                 : description.Trim(),
                             500),
                         CreatedAtUtc = _clock.GetUtcNow().UtcDateTime,

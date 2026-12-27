@@ -241,6 +241,15 @@ internal sealed partial class AdminDashboardControl
             grid.FirstDisplayedScrollingRowIndex = top.Index;
     }
 
+    // Vừa thêm một dòng thì chọn chính dòng đó, để thao tác kế tiếp không rơi vào dòng cũ.
+    private static void SelectRow(DataGridView grid, object? id)
+    {
+        if (id is null || grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(row => Equals(RowId(row), id)) is not { } added) return;
+        grid.ClearSelection();
+        grid.CurrentCell = added.Cells[0];
+        added.Selected = true;
+    }
+
     private static void SetRows<T>(DataGridView grid, IEnumerable<T> items, Func<T, object> key, Func<T, object[]> cells, Func<T, Color>? color = null) where T : class
     {
         object? KeyOf(DataGridViewRow row) => row.Tag is T item ? key(item) : null;

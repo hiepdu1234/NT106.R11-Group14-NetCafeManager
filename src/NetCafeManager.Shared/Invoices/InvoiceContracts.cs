@@ -20,6 +20,17 @@ public sealed record InvoiceSummary(
     DateTimeOffset CreatedAt,
     string Status);
 
+/// <summary>Phiên đã kết thúc nhưng chưa có hóa đơn, để quản trị viên chọn khi lập hóa đơn.</summary>
+public sealed record UninvoicedSessionSummary(
+    long UsageSessionId,
+    string Username,
+    string? FullName,
+    string ComputerName,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    decimal UsageCost,
+    decimal ServiceCost);
+
 public sealed record InvoiceResult<T>(
     bool IsSuccess,
     string? ErrorCode,

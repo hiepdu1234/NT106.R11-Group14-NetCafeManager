@@ -190,7 +190,7 @@ public sealed class MachineAdministrationService
         {
             return AdminResult<MachineAdminSummary>.Failure(
                 "MACHINE_FORBIDDEN",
-                "Administrator role is required.");
+                "Chỉ quản trị viên được đổi trạng thái máy trạm.");
         }
 
         string status = request.Status?.Trim() ?? string.Empty;
@@ -201,7 +201,7 @@ public sealed class MachineAdministrationService
         {
             return AdminResult<MachineAdminSummary>.Failure(
                 "MACHINE_INVALID_INPUT",
-                "Machine status or reason is invalid.");
+                "Trạng thái hoặc lý do không hợp lệ. Lý do tối đa 500 ký tự.");
         }
 
         await using var db = new NetCafeDbContext(_options);
@@ -221,7 +221,7 @@ public sealed class MachineAdministrationService
         {
             return AdminResult<MachineAdminSummary>.Failure(
                 "MACHINE_NOT_FOUND",
-                "Machine was not found.");
+                "Không tìm thấy máy trạm.");
         }
 
         bool hasActiveSession = machine.UsageSessions.Any(session =>
@@ -231,7 +231,7 @@ public sealed class MachineAdministrationService
         {
             return AdminResult<MachineAdminSummary>.Failure(
                 "MACHINE_HAS_ACTIVE_SESSION",
-                "End the active usage session before changing machine status.");
+                "Máy đang có khách. Hãy bấm Đăng xuất máy trước khi đổi trạng thái.");
         }
 
         string previousStatus = machine.Status;
@@ -244,7 +244,7 @@ public sealed class MachineAdministrationService
             await transaction.CommitAsync(cancellationToken);
             return AdminResult<MachineAdminSummary>.Success(
                 ToSummary(machine),
-                "Machine status was unchanged.");
+                "Trạng thái máy không thay đổi.");
         }
 
         DateTime utcNow = _clock.GetUtcNow().UtcDateTime;
@@ -269,7 +269,7 @@ public sealed class MachineAdministrationService
 
         return AdminResult<MachineAdminSummary>.Success(
             ToSummary(machine),
-            "Machine status was updated.");
+            "Đã đổi trạng thái máy trạm.");
     }
 
     private static MachineAdminSummary ToSummary(Computer machine) =>
