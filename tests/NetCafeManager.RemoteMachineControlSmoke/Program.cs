@@ -87,6 +87,22 @@ try
     Require(pending?.CommandId == queued.Value!.CommandId,
         "Heartbeat phải nhận đúng lệnh đang chờ.");
 
+    SessionResult<RemoteCommandPollResponse> polled = await commands.PollAsync(machine);
+    Require(polled.IsSuccess && polled.Value?.PendingCommand?.CommandId == pending!.CommandId,
+        "Polling must redeliver the same pending CommandId until ACK.");
+    await using (var pollDb = new NetCafeDbContext(options))
+    {
+        Computer polledComputer = await pollDb.Computers.SingleAsync(row => row.Id == computerId);
+        Require(polledComputer.LastHeartbeatAtUtc is null,
+            "Command polling must not update the heartbeat timestamp.");
+    }
+    SessionResult<RemoteCommandPollResponse> wrongMachine = await commands.PollAsync(
+        machine with { MachineName = "wrong-machine" });
+    Require(!wrongMachine.IsSuccess, "Polling must validate the verified ID and name together.");
+    SessionResult<RemoteCommandPollResponse> expiredMachine = await commands.PollAsync(
+        machine with { ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1) });
+    Require(!expiredMachine.IsSuccess, "Expired verification must not poll commands.");
+
     SessionResult<RemoteCommandSummary> completed =
         await commands.CompleteAsync(
             machine,

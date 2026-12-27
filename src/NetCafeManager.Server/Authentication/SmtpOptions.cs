@@ -14,4 +14,8 @@ public sealed record SmtpOptions(
     string Username,
     string Password,
     string FromEmail,
-    string FromName);
+    string FromName)
+{
+    // Records otherwise print every field, including the SMTP password.
+    public override string ToString() => "SmtpOptions { [REDACTED] }";
+}

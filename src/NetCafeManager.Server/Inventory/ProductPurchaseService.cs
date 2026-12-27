@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using NetCafeManager.Infrastructure.Persistence;
 using NetCafeManager.Infrastructure.Persistence.Entities;
+using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Inventory;
 
@@ -24,11 +25,20 @@ public sealed class ProductPurchaseService
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<InventoryResult<ProductPurchaseReceipt>> PurchaseAsync(
+    public Task<InventoryResult<ProductPurchaseReceipt>> PurchaseAsync(
         AuthenticatedUser actor,
         long usageSessionId,
         PurchaseProductRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SqlConcurrency.RetryAsync(
+            () => PurchaseCoreAsync(actor, usageSessionId, request, cancellationToken),
+            cancellationToken);
+
+    private async Task<InventoryResult<ProductPurchaseReceipt>> PurchaseCoreAsync(
+        AuthenticatedUser actor,
+        long usageSessionId,
+        PurchaseProductRequest request,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
         ArgumentNullException.ThrowIfNull(request);
@@ -41,7 +51,7 @@ public sealed class ProductPurchaseService
 
         await using var db = new NetCafeDbContext(_options);
         await using var tx = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable, cancellationToken);
+            IsolationLevel.ReadCommitted, cancellationToken);
 
         await AcquireLockAsync(
             db,
@@ -78,6 +88,9 @@ public sealed class ProductPurchaseService
             db,
             $"NetCafeManager:ProductPurchase:Product:{request.ProductId}",
             cancellationToken);
+        await SqlConcurrency.LockAccountAsync(db, actor.Id, cancellationToken);
+        await SqlConcurrency.LockServiceItemAsync(db, request.ProductId, cancellationToken);
+        await SqlConcurrency.LockUsageSessionAsync(db, usageSessionId, cancellationToken);
 
         Account? account = await db.Accounts.SingleOrDefaultAsync(
             x => x.Id == actor.Id && x.IsActive && x.Role == UserRole.Client.ToString(), cancellationToken);
