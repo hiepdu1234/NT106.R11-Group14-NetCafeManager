@@ -49,38 +49,49 @@ public sealed class SqlServerDatabaseInitializer : IDatabaseInitializer
             await using (var master = new SqlConnection(masterBuilder.ConnectionString))
             {
                 await master.OpenAsync(cancellationToken);
-                step = "CheckDatabase";
-                bool databaseExists = await DatabaseExistsAsync(master, databaseName, cancellationToken);
-                if (!databaseExists)
+                string createLockResource = $"NetCafeManager.Database.Create:{databaseName.ToUpperInvariant()}";
+                await AcquireApplicationLockAsync(master, createLockResource, cancellationToken);
+                try
                 {
-                    step = "CreateDatabase";
-                    await using var create = master.CreateCommand();
-                    create.CommandText = $"CREATE DATABASE {QuoteIdentifier(databaseName)};";
-                    try
+                    step = "CheckDatabase";
+                    bool databaseExists = await DatabaseExistsAsync(master, databaseName, cancellationToken);
+                    if (!databaseExists)
                     {
-                        await create.ExecuteNonQueryAsync(cancellationToken);
+                        step = "CreateDatabase";
+                        await using var create = master.CreateCommand();
+                        create.CommandTimeout = 120;
+                        create.CommandText = $"CREATE DATABASE {QuoteIdentifier(databaseName)};";
+                        try
+                        {
+                            await create.ExecuteNonQueryAsync(cancellationToken);
+                        }
+                        catch (SqlException exception)
+                        {
+                            bool wasCreatedByAnotherProcess = exception.Number == 1801 &&
+                                await DatabaseExistsAsync(master, databaseName, cancellationToken);
+                            if (!wasCreatedByAnotherProcess) throw;
+                        }
                     }
-                    catch (SqlException exception)
-                    {
-                        bool wasCreatedByAnotherProcess = exception.Number == 1801 &&
-                            await DatabaseExistsAsync(master, databaseName, cancellationToken);
-                        if (!wasCreatedByAnotherProcess) throw;
-                    }
+                }
+                finally
+                {
+                    await ReleaseApplicationLockAsync(master, createLockResource);
                 }
             }
 
-            step = "InspectExistingSchema";
             await using var connection = new SqlConnection(targetBuilder.ConnectionString);
             await connection.OpenAsync(cancellationToken);
-            historyExistedBeforeInitialization = await TableExistsAsync(
-                connection, "dbo", "SCHEMA_MIGRATIONS", cancellationToken);
-            applicationSchemaExistedBeforeInitialization = await HasAnyApplicationTableAsync(
-                connection, cancellationToken);
 
             step = "AcquireMigrationLock";
-            await AcquireApplicationLockAsync(connection, cancellationToken);
+            await AcquireApplicationLockAsync(
+                connection, LockResource, cancellationToken);
             try
             {
+                step = "InspectExistingSchema";
+                historyExistedBeforeInitialization = await TableExistsAsync(
+                    connection, "dbo", "SCHEMA_MIGRATIONS", cancellationToken);
+                applicationSchemaExistedBeforeInitialization = await HasAnyApplicationTableAsync(connection, cancellationToken);
+
                 step = "CreateMigrationHistory";
                 await EnsureHistoryTableAsync(connection, cancellationToken);
 
@@ -195,7 +206,7 @@ VALUES
             }
             finally
             {
-                await ReleaseApplicationLockAsync(connection);
+                await ReleaseApplicationLockAsync(connection, LockResource);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -298,7 +309,7 @@ END;";
     }
 
     private static async Task AcquireApplicationLockAsync(
-        SqlConnection connection, CancellationToken cancellationToken)
+        SqlConnection connection, string resource, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = @"
@@ -309,18 +320,18 @@ EXEC @Result = sys.sp_getapplock
     @LockOwner = 'Session',
     @LockTimeout = 60000;
 IF @Result < 0 THROW 51000, 'Cannot acquire database initialization lock.', 1;";
-        command.Parameters.AddWithValue("@Resource", LockResource);
+        command.Parameters.AddWithValue("@Resource", resource);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task ReleaseApplicationLockAsync(SqlConnection connection)
+    private static async Task ReleaseApplicationLockAsync(SqlConnection connection, string resource)
     {
         if (connection.State != ConnectionState.Open) return;
         try
         {
             await using var command = connection.CreateCommand();
             command.CommandText = "EXEC sys.sp_releaseapplock @Resource = @Resource, @LockOwner = 'Session';";
-            command.Parameters.AddWithValue("@Resource", LockResource);
+            command.Parameters.AddWithValue("@Resource", resource);
             await command.ExecuteNonQueryAsync(CancellationToken.None);
         }
         catch { /* Closing the SQL connection also releases a session-owned lock. */ }
