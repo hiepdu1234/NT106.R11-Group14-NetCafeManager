@@ -28,7 +28,7 @@ internal sealed partial class ClientController
             string.IsNullOrWhiteSpace(_machinePage.MachineKeyInput.Text))
         {
             ShowPage("machine");
-            SetStatus("Chưa có cấu hình ghép nối đầy đủ. Hãy thiết lập và xác thực thiết bị.");
+            SetStatus("Máy chưa ghép với Server. Nhập mã ghép máy do quản trị viên cấp để tự tạo khóa.");
             return;
         }
 

@@ -9,6 +9,7 @@ on:
       - src/NetCafeManager.Client/**
       - src/NetCafeManager.Infrastructure/**
       - tests/NetCafeManager.ClientProtocolSmoke/**
+      - tests/NetCafeManager.MachinePairingSmoke/**
       - tests/NetCafeManager.SecurityPolicySmoke/**
       - database/**
   workflow_dispatch:
@@ -64,3 +65,5 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Run client protocol smoke test
         run: dotnet run --project tests/NetCafeManager.ClientProtocolSmoke --configuration Release
+      - name: Run machine pairing smoke test
+        run: dotnet run --project tests/NetCafeManager.MachinePairingSmoke --configuration Release

@@ -24,7 +24,7 @@ Người cài đặt cấu hình:
 1. Loại thiết bị.
 2. Địa chỉ và cổng Server.
 3. Tên máy đã được đăng ký trên Server.
-4. Khóa máy Base64 do quản trị viên cấp.
+4. Mã ghép máy một lần do quản trị viên cấp; khóa máy Base64 được tạo tự động khi ghép (hoặc nhập tay nếu đã có khóa).
 
 Cấu hình được lưu tại thư mục ứng dụng của người dùng Windows. Khóa máy được
 mã hóa bằng Windows DPAPI với phạm vi `CurrentUser`, không lưu dạng văn bản thuần.

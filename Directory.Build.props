@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Told by each program when it connects and shown in the list of machines. -->
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

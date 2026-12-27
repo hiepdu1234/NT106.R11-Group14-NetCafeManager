@@ -235,6 +235,9 @@ internal sealed partial class ClientController
         _machinePage.UseTlsInput.Enabled = canEditSettings;
         _machinePage.ServerCertificateInput.Enabled = canEditSettings && _machinePage.UseTlsInput.Checked;
         _machinePage.MachineNameInput.Enabled = canEditSettings;
+        _machinePage.EnrollmentCodeInput.Enabled = canEditSettings;
+        _machinePage.PairButton.Enabled = canEditSettings;
+        _machinePage.ManualKeyInput.Enabled = canEditSettings;
         _machinePage.MachineKeyInput.Enabled = canEditSettings;
         _machinePage.DeviceModeInput.Enabled = canEditSettings && _deviceTypeFromServer is null;
         _machinePage.BackButton.Enabled = !_busy && CanOpenLogin && !_authenticated;

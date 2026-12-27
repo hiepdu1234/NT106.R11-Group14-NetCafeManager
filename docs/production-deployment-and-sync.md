@@ -83,7 +83,8 @@ New-NetFirewallRule -DisplayName "NetCafeManager TCP 5050" -Direction Inbound -P
    - Ứng dụng tự lưu khóa máy vào Windows DPAPI, xác thực máy và chuyển tới màn hình đăng nhập.
 3. **Ghép nối các Máy khách mới (`MAY-01`, `MAY-02`, ...):**
    - Đăng nhập Admin → mở tab **Máy trạm** → bấm **"Cấp mã ghép máy"** → nhập `MAY-01` → sao chép mã 16 ký tự (`XXXX-XXXX-XXXX-XXXX`).
-   - Sang máy khách → mở `NetCafeManager.Client` → bấm **"Thiết lập lần đầu / Ghép máy bằng mã một lần"** → ở tab 1 chọn chế độ **Máy khách**, nhập `MAY-01` và mã ghép → bấm **Ghép máy và nhận khóa**.
+   - Sang máy khách → mở `NetCafeManager.Client` → ở trang **Thiết lập thiết bị** nhập tên `MAY-01` và mã ghép → bấm **"Tự tạo khóa và ghép máy"**. Loại máy lấy theo lựa chọn của Admin khi cấp mã.
+   - Không ai phải gõ khóa Base64: Server tạo khóa ngẫu nhiên 32 byte, gửi về qua TLS, máy khách lưu vào Windows DPAPI rồi tự xác thực. Ô nhập khóa bằng tay vẫn còn, nằm dưới mục **"Tôi đã có khóa máy và muốn nhập tay"**.
    - Nếu một máy trạm cần cài lại hoặc nghi lộ khóa: Admin chọn máy ở tab **Máy trạm** → bấm **"Thu hồi khóa"**, sau đó cấp mã ghép mới.
 
 ---

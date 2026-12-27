@@ -229,6 +229,9 @@ public sealed class MainForm : Form
 
     private void BuildPages()
     {
+        _machinePage.PairRequested += async (_, _) =>
+            await _controller.ExecuteAsync(_controller.PairMachineAsync);
+
         _machinePage.HandshakeRequested += async (_, _) =>
             await _controller.ExecuteAsync(_controller.HandshakeAsync);
 
@@ -243,6 +246,7 @@ public sealed class MainForm : Form
 
         _buttons.AddRange(new[]
         {
+            _machinePage.PairButton,
             _machinePage.HandshakeButton,
             _machinePage.SetupWizardButton,
             _machinePage.BackButton,
@@ -411,6 +415,8 @@ public sealed class MainForm : Form
             _resetPage.NewPasswordInput.Clear();
             _resetPage.ConfirmPasswordInput.Clear();
         }
+        if (_currentPage == "machine" && key != "machine")
+            _machinePage.EnrollmentCodeInput.Clear();
         if (_currentPage == "otp" && key != "otp" && key != "reset")
             _otpPage.OtpInput.Clear();
         if (key is "login" or "machine")
@@ -427,7 +433,7 @@ public sealed class MainForm : Form
 
         AcceptButton = key switch
         {
-            "machine" => _machinePage.HandshakeButton,
+            "machine" => _machinePage.DefaultButton,
             "login" => _loginPage.LoginButton,
             "registration" => _registrationPage.ContinueButton,
             "registration-otp" => _registrationOtpPage.VerifyButton,
@@ -445,7 +451,7 @@ public sealed class MainForm : Form
         {
             Control focus = key switch
             {
-                "machine" => _machinePage.MachineNameInput,
+                "machine" => _machinePage.FirstInput,
                 "login" => _loginPage.UsernameInput,
                 "registration" => _registrationPage.FullNameInput,
                 "registration-otp" => _registrationOtpPage.OtpInput,

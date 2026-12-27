@@ -29,6 +29,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.ClientProtoc
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.RegistrationSqlSmoke", "tests\NetCafeManager.RegistrationSqlSmoke\NetCafeManager.RegistrationSqlSmoke.csproj", "{D72F52AB-4B90-4B3B-ACCE-9C9BB17F7D42}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetCafeManager.MachinePairingSmoke", "tests\NetCafeManager.MachinePairingSmoke\NetCafeManager.MachinePairingSmoke.csproj", "{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -163,6 +165,18 @@ Global
 		{1275810B-EDFE-40AB-83F3-0B656B2DED08}.Release|x64.Build.0 = Release|Any CPU
 		{1275810B-EDFE-40AB-83F3-0B656B2DED08}.Release|x86.ActiveCfg = Release|Any CPU
 		{1275810B-EDFE-40AB-83F3-0B656B2DED08}.Release|x86.Build.0 = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|x64.Build.0 = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Debug|x86.Build.0 = Debug|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|x64.ActiveCfg = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|x64.Build.0 = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|x86.ActiveCfg = Release|Any CPU
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -171,5 +185,6 @@ Global
 		{B73A9C87-41CF-4CC2-BBAC-ED412590C0C9} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{3BC1F9FB-9725-4878-B37F-F185D1D2EA65} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{1275810B-EDFE-40AB-83F3-0B656B2DED08} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{258EB8DE-EE1F-4386-8DEC-A40D04B9F8D5} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal
