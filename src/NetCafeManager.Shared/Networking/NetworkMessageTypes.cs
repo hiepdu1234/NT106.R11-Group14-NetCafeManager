@@ -55,6 +55,7 @@ public static class NetworkMessageTypes
     public const string AdminInventoryAdjust = "ADMIN_INVENTORY_ADJUST";
     public const string AdminInventoryDelete = "ADMIN_INVENTORY_DELETE";
     public const string AdminInvoiceList = "ADMIN_INVOICE_LIST";
+    public const string AdminInvoiceSessionList = "ADMIN_INVOICE_SESSION_LIST";
     public const string AdminInvoiceCreate = "ADMIN_INVOICE_CREATE";
     public const string AdminInvoiceSetStatus = "ADMIN_INVOICE_SET_STATUS";
     public const string AdminRefundCreate = "ADMIN_REFUND_CREATE";

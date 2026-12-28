@@ -567,6 +567,7 @@ internal sealed class TcpServer
         NetworkMessageTypes.AdminTopUpHistory,
         NetworkMessageTypes.AdminInventoryList,
         NetworkMessageTypes.AdminInvoiceList,
+        NetworkMessageTypes.AdminInvoiceSessionList,
         NetworkMessageTypes.AdminRefundHistory,
         NetworkMessageTypes.AdminMachineList,
         NetworkMessageTypes.AdminMachineHistoryList,

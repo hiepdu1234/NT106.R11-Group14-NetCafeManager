@@ -251,12 +251,14 @@ internal sealed class LogScenarios(World world, string adminPassword, string cus
     private Task Settings()
     {
         const string folder = "NETCAFE_LOG_DIRECTORY", days = "NETCAFE_LOG_KEEP_DAYS";
+        // A full path looks different on Windows and on Linux.
+        string full = Path.Combine(Path.GetTempPath(), "Log cua Server");
         try
         {
             check(LogOptions.FromEnvironment() is { Directory: null, KeepDays: 30 }, "Off unless a folder is configured.");
-            Environment.SetEnvironmentVariable(folder, @"C:\Log cua Server");
+            Environment.SetEnvironmentVariable(folder, full);
             Environment.SetEnvironmentVariable(days, "7");
-            check(LogOptions.FromEnvironment() is { Directory: @"C:\Log cua Server", KeepDays: 7 }, "Both settings.");
+            check(LogOptions.FromEnvironment() is { KeepDays: 7 } both && both.Directory == full, "Both settings.");
             foreach ((string name, string value) in new[] { (folder, "log"), (days, "0"), (days, "-1"), (days, "abc") })
             {
                 Environment.SetEnvironmentVariable(folder, null);
@@ -310,7 +312,7 @@ internal sealed class LogScenarios(World world, string adminPassword, string cus
     }
 
     private static List<JsonElement> Read(string folder) =>
-        [.. Directory.GetFiles(folder).Order().SelectMany(path => Shared(path).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        [.. Directory.GetFiles(folder, "*.jsonl").Order().SelectMany(path => Shared(path).Split('\n', StringSplitOptions.RemoveEmptyEntries))
             .Select(line => JsonDocument.Parse(line).RootElement)];
 
     // As any program that shows a growing file has to open it.

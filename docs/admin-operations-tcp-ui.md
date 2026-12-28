@@ -11,7 +11,7 @@
 - Hoàn tiền: hoàn toàn bộ số dư, đóng tài khoản và xem lịch sử hoàn.
 - Gói giờ: tạo, sửa giá/số giờ và bật/tắt áp dụng.
 - Kho/sản phẩm: tạo, sửa, nhập/xuất tồn kho và xóa mục chưa phát sinh giao dịch.
-- Hóa đơn: lập từ phiên đã kết thúc, xem danh sách và xác nhận thanh toán.
+- Hóa đơn: chọn phiên đã kết thúc để lập, xem danh sách và xác nhận thanh toán.
 - Máy trạm: xem trạng thái/heartbeat, đổi trạng thái, khóa hoặc đăng xuất từ xa,
   xem lịch sử trạng thái và lịch sử lệnh.
 - Nhật ký quản trị: xem các thao tác đổi trạng thái và xếp lệnh điều khiển.

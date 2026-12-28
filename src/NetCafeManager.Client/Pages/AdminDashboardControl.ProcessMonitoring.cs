@@ -178,7 +178,15 @@ internal sealed partial class AdminDashboardControl
             ("Minutes", "Tổng phút", 95), ("Usage", "Tiền giờ", 105), ("Commands", "Lệnh từ xa", 85),
             ("Incidents", "Mất kết nối / sự cố", 130), ("Violations", "Số vi phạm", 80));
         var body = new Panel { Dock = DockStyle.Fill };
-        body.Controls.Add(GridSplit("Thống kê theo tài khoản", _accountStatistics, "Thống kê theo máy trạm", _machineStatistics));
+        // Mỗi bảng một trang con: xếp chồng thì mỗi bảng chỉ còn thấy một, hai dòng.
+        var views = new TabControl { Dock = DockStyle.Fill };
+        foreach (var (title, grid) in new[] { ("Theo tài khoản", _accountStatistics), ("Theo máy trạm", _machineStatistics) })
+        {
+            var view = new TabPage(title) { Padding = new Padding(4) };
+            view.Controls.Add(grid);
+            views.TabPages.Add(view);
+        }
+        body.Controls.Add(views);
         body.Controls.Add(_statisticsTotals);
         return CreateTab("Thống kê", body, ("Làm mới", LoadStatisticsAsync));
     }

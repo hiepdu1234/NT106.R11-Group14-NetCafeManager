@@ -251,6 +251,7 @@ public sealed class AuthorizationGate
             NetworkMessageTypes.AdminInventoryAdjust,
             NetworkMessageTypes.AdminInventoryDelete,
             NetworkMessageTypes.AdminInvoiceList,
+            NetworkMessageTypes.AdminInvoiceSessionList,
             NetworkMessageTypes.AdminInvoiceCreate,
             NetworkMessageTypes.AdminInvoiceSetStatus,
             NetworkMessageTypes.AdminRefundCreate,

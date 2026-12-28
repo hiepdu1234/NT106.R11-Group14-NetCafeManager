@@ -92,6 +92,20 @@ internal sealed class AdminInputDialog : Form
         return input;
     }
 
+    /// <summary>Dòng giải thích ngay dưới ô vừa thêm.</summary>
+    public Label AddNote()
+    {
+        var note = new Label
+        {
+            AutoSize = true,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = Theme.TextSecondary,
+            Margin = new Padding(0, 0, 0, 12)
+        };
+        AddControl(note);
+        return note;
+    }
+
     public CheckBox AddCheck(string label, bool value)
     {
         var input = new CheckBox

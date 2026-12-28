@@ -219,6 +219,20 @@ try
     Require(adjusted.Value?.StockQuantity == 8,
         "TCP quản trị phải điều chỉnh đúng tồn kho.");
 
+    async Task<bool> WaitsForInvoiceAsync() =>
+        Deserialize<IReadOnlyList<UninvoicedSessionSummary>>(
+            (await handler.HandleAsync(
+                Message(NetworkMessageTypes.AdminInvoiceSessionList, new { }),
+                context))!)
+        .Any(session => session.UsageSessionId == endedSessionId);
+    Require(await WaitsForInvoiceAsync(),
+        "TCP quản trị phải liệt kê được phiên đã kết thúc chưa có hóa đơn.");
+    NetworkMessage guest = (await handler.HandleAsync(
+        Message(NetworkMessageTypes.AdminInvoiceSessionList, new { }),
+        new TcpConnectionContext()))!;
+    Require(guest.Type == NetworkMessageTypes.Error,
+        "Kết nối chưa đăng nhập không được xem các phiên chưa lập hóa đơn.");
+
     InvoiceResult<InvoiceSummary> invoice =
         Deserialize<InvoiceResult<InvoiceSummary>>(
             (await handler.HandleAsync(
@@ -228,6 +242,8 @@ try
                 context))!);
     Require(invoice.IsSuccess && invoice.Value is not null,
         "TCP quản trị phải lập được hóa đơn.");
+    Require(!await WaitsForInvoiceAsync(),
+        "Phiên đã lập hóa đơn không được hiện lại trong danh sách.");
 
     InvoiceResult<InvoiceSummary> paid =
         Deserialize<InvoiceResult<InvoiceSummary>>(

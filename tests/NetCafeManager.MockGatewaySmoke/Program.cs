@@ -50,6 +50,7 @@ await using (var gateway = new MockServerGateway(scenario))
     Check((await gateway.SendAsync<object, HourPackageSummary[]>(NetworkMessageTypes.AdminHourPackageList, new { }, default)).Length > 0, "Other tab still works");
     Check((await gateway.SendAsync<object, ServiceItemSummary[]>(NetworkMessageTypes.AdminInventoryList, new { }, default)).Length > 0, "Inventory retry");
     Check((await gateway.SendAsync<object, InvoiceSummary[]>(NetworkMessageTypes.AdminInvoiceList, new { }, default)).Length > 0, "Invoices");
+    Check((await gateway.SendAsync<object, UninvoicedSessionSummary[]>(NetworkMessageTypes.AdminInvoiceSessionList, new { }, default)).Length > 0, "Sessions without invoice");
     Check((await gateway.SendAsync<object, MachineAdminSummary[]>(NetworkMessageTypes.AdminMachineList, new { }, default)).Length > 0, "Machines");
     Check((await gateway.SendAsync<object, AdministrativeAuditSummary[]>(NetworkMessageTypes.AdminAuditList, new { }, default)).Length > 0, "Audit");
 

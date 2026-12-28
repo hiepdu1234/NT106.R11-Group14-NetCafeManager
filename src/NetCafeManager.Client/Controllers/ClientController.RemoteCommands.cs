@@ -157,8 +157,8 @@ internal sealed partial class ClientController
             else
             {
                 SetStatus(
-                    "Command Polling thất bại. " +
-                    "Tiếp tục sử dụng cơ chế Heartbeat.",
+                    "Server chưa nhận yêu cầu của máy này. " +
+                    "Phần mềm đang tự kiểm tra lại.",
                     error: true);
             }
         }

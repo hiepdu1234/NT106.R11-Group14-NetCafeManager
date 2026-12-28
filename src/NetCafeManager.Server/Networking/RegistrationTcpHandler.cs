@@ -41,14 +41,14 @@ public sealed class RegistrationTcpHandler
         if (context.VerifiedMachine is not { } machine || context.HeartbeatTimedOut ||
             machine.ExpiresAt <= _clock.GetUtcNow())
             return NetworkResponseFactory.Error(request, "REGISTRATION_MACHINE_REQUIRED",
-                "Machine handshake is required before registration.");
+                "Máy trạm phải xác thực với Server trước khi đăng ký tài khoản.");
         if (context.User is not null || context.SessionToken is not null ||
             context.ActiveUsageSession is not null)
             return NetworkResponseFactory.Error(request, "REGISTRATION_SESSION_ACTIVE",
-                "Log out before registering a new account.");
+                "Hãy đăng xuất trước khi đăng ký tài khoản mới.");
         if (!_sourceLimits.TryAcquire(machine.ComputerId, request.Type == RegistrationMessageTypes.RequestOtp))
             return NetworkResponseFactory.Error(request, "REGISTRATION_RATE_LIMITED",
-                "Too many registration requests. Please wait before trying again.");
+                "Máy này gửi quá nhiều yêu cầu đăng ký. Hãy chờ một lúc rồi thử lại.");
         if (request.Data.ValueKind != JsonValueKind.Object) return InvalidRequest(request);
 
         // Deserialize only inside this catch: repository/SMTP failures are not
@@ -70,11 +70,11 @@ public sealed class RegistrationTcpHandler
             RequestRegistrationOtpRequest value => await _registration.RequestOtpAsync(value, cancellationToken),
             VerifyRegistrationOtpRequest value => await _registration.VerifyOtpAsync(value, cancellationToken),
             CompleteRegistrationRequest value => await _registration.CompleteAsync(value, cancellationToken),
-            _ => new RegistrationResponse(false, "REGISTRATION_INVALID_REQUEST", "Invalid registration request.")
+            _ => new RegistrationResponse(false, "REGISTRATION_INVALID_REQUEST", "Yêu cầu đăng ký không hợp lệ.")
         };
         return NetworkResponseFactory.Result(request, response);
     }
 
     private static NetworkMessage InvalidRequest(NetworkMessage request) =>
-        NetworkResponseFactory.Error(request, "REGISTRATION_INVALID_REQUEST", "Invalid registration request.");
+        NetworkResponseFactory.Error(request, "REGISTRATION_INVALID_REQUEST", "Yêu cầu đăng ký không hợp lệ.");
 }

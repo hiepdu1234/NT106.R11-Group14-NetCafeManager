@@ -21,7 +21,7 @@ Cửa sổ Server vẫn in như trước.
 | `NETCAFE_LOG_DIRECTORY` | không đặt: không ghi ra tệp | Đường dẫn đầy đủ tới thư mục log |
 | `NETCAFE_LOG_KEEP_DAYS` | 30 | Số ngày giữ, từ 1 đến 3650 |
 
-- Tên tệp là `server-yyyyMMdd.jsonl`. Tệp đầy 20 MB thì ghi tiếp vào `server-yyyyMMdd-2.jsonl`, rồi `-3`.
+- Tên tệp là `server-yyyyMMdd.jsonl`. Tệp đầy 20 MB thì ghi tiếp vào `server-yyyyMMdd-2.jsonl`, rồi `-3`. Hai Server lỡ dùng chung một thư mục thì mỗi Server ghi một tệp riêng (trên Linux có thêm tệp `.lock` bên cạnh để giữ chỗ).
 - Tất cả tệp log cộng lại tối đa khoảng 500 MB; vượt thì xóa tệp cũ nhất. Server chỉ xóa tệp có đúng kiểu tên trên.
 - Mỗi phút ghi tối đa 6000 dòng, quá mức đó chỉ còn ghi lỗi. Nhờ vậy một chương trình gửi rác liên tục không đẩy hết log cũ đi.
 - Log có địa chỉ IP và tên máy trạm, nên chỉ cho người quản trị đọc thư mục này. `Start-Server.ps1` của gói chạy tự đặt quyền như vậy.

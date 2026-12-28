@@ -32,7 +32,17 @@ internal sealed class AdminPageControl : UserControl
         AddItem(page, Dashboard);
         AddItem(page, LogoutButton);
         Controls.Add(page);
+        page.Layout += (_, _) => FitDashboard(page);
         LogoutButton.Click += (_, _) => LogoutRequested?.Invoke(this, EventArgs.Empty);
         TwoFactorButton.Click += (_, _) => TwoFactorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Bảng quản trị cao theo cửa sổ: phóng to thì thấy thêm dòng, cửa sổ nhỏ thì giữ mức tối thiểu và cuộn trang.
+    private void FitDashboard(TableLayoutPanel page)
+    {
+        int others = page.Padding.Vertical + Dashboard.Margin.Vertical +
+            page.Controls.Cast<Control>().Where(control => control != Dashboard).Sum(control => control.Height + control.Margin.Vertical);
+        int height = Math.Max(Dashboard.MinimumSize.Height, page.ClientSize.Height - others);
+        if (Dashboard.Height != height) Dashboard.Height = height;
     }
 }

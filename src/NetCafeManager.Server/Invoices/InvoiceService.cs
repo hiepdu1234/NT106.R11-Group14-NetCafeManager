@@ -6,6 +6,7 @@ using NetCafeManager.Server.Authorization;
 using NetCafeManager.Server.Persistence;
 using NetCafeManager.Shared.Authentication;
 using NetCafeManager.Shared.Invoices;
+using NetCafeManager.Shared.Sessions;
 
 namespace NetCafeManager.Server.Invoices;
 
@@ -238,6 +239,38 @@ public sealed class InvoiceService
                 invoice.TotalAmount,
                 new DateTimeOffset(invoice.CreatedAtUtc, TimeSpan.Zero),
                 invoice.Status))
+            .ToListAsync(cancellationToken);
+    }
+
+    /// <summary>Các phiên đã kết thúc mà chưa có hóa đơn, phiên mới nhất đứng đầu.</summary>
+    public async Task<IReadOnlyList<UninvoicedSessionSummary>> ListUninvoicedSessionsAsync(
+        AuthenticatedUser actor,
+        int maximum = 200,
+        CancellationToken cancellationToken = default)
+    {
+        if (!AdministratorGuard.IsAdministrator(actor))
+        {
+            throw new UnauthorizedAccessException(
+                "Chỉ quản trị viên được xem các phiên chưa lập hóa đơn.");
+        }
+
+        int take = Math.Clamp(maximum, 1, 500);
+        await using var db = new NetCafeDbContext(_options);
+        return await db.UsageSessions
+            .AsNoTracking()
+            .Where(session => session.Status == UsageSessionStatuses.Ended && session.Invoice == null)
+            .OrderByDescending(session => session.EndedAtUtc)
+            .ThenByDescending(session => session.Id)
+            .Take(take)
+            .Select(session => new UninvoicedSessionSummary(
+                session.Id,
+                session.Account.Username,
+                session.Account.FullName,
+                session.Computer.Name,
+                new DateTimeOffset(session.StartedAtUtc, TimeSpan.Zero),
+                new DateTimeOffset(session.EndedAtUtc ?? session.StartedAtUtc, TimeSpan.Zero),
+                session.UsageCost,
+                session.ServiceUsages.Sum(detail => detail.Quantity * detail.UnitPriceApplied)))
             .ToListAsync(cancellationToken);
     }
 

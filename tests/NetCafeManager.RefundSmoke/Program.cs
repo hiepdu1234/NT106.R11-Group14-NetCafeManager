@@ -101,7 +101,8 @@ BillingResult<BalanceRefundReceipt> activeSessionRejected =
     await refunds.RefundAllAndCloseAsync(administrator, request);
 Require(
     !activeSessionRejected.IsSuccess &&
-    activeSessionRejected.ErrorCode == "REFUND_ACTIVE_SESSION",
+    activeSessionRejected.ErrorCode == "REFUND_ACTIVE_SESSION" &&
+    activeSessionRejected.Message == "Phải kết thúc phiên sử dụng trước khi hoàn tiền.",
     "Khong duoc hoan tien khi khach hang con phien dang hoat dong.");
 
 await using (var db = new NetCafeDbContext(options))
