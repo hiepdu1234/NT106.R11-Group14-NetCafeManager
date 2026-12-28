@@ -16,6 +16,7 @@ internal sealed partial class LogFile : IAsyncDisposable
     private const int LinesAtOnce = 500;
     private const int FilesTried = 20;
     private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LinuxWouldBlock = 11;
     private static readonly TimeSpan LastWritesFor = TimeSpan.FromSeconds(3);
 
     private readonly LogOptions _options;
@@ -25,6 +26,7 @@ internal sealed partial class LogFile : IAsyncDisposable
     private readonly CancellationTokenSource _giveUp = new();
     private readonly Task _writing;
     private FileStream? _file;
+    private FileStream? _lock;
     private DateOnly _day;
     private volatile string? _problem;
     private readonly object _countSync = new();
@@ -199,10 +201,11 @@ internal sealed partial class LogFile : IAsyncDisposable
             FileStream file;
             try
             {
+                _lock = Lock(path);
                 // Unbuffered: after each line the file is complete, also when the window is closed.
                 file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
             }
-            catch (IOException ex) when (ex.HResult == SharingViolation && part < first + FilesTried)
+            catch (IOException ex) when (ex.HResult is SharingViolation or LinuxWouldBlock && part < first + FilesTried)
             {
                 // Another server writes there.
                 continue;
@@ -211,6 +214,7 @@ internal sealed partial class LogFile : IAsyncDisposable
             if (file.Length >= _options.MaximumFileBytes)
             {
                 file.Dispose();
+                _lock?.Dispose();
                 continue;
             }
 
@@ -218,6 +222,12 @@ internal sealed partial class LogFile : IAsyncDisposable
             return file;
         }
     }
+
+    // Windows keeps a second writer out by itself. Linux lets it write over the lines of the
+    // first, so there a file next to the log says that it is taken.
+    private static FileStream? Lock(string path) => OperatingSystem.IsWindows()
+        ? null
+        : new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, bufferSize: 0, FileOptions.DeleteOnClose);
 
     // Left by a computer that was switched off, or by a disk that got full in the middle.
     private static void EndUnfinishedLine(FileStream file)
@@ -244,6 +254,8 @@ internal sealed partial class LogFile : IAsyncDisposable
         }
 
         _file = null;
+        _lock?.Dispose();
+        _lock = null;
     }
 
     private void DeleteOld(DateOnly today)
